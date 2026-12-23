@@ -62,3 +62,16 @@ CREATE TABLE IF NOT EXISTS statute_checks (
  cache_key CHAR(64) PRIMARY KEY, checked DATETIME, due DATETIME NOT NULL,
  issue VARCHAR(255) DEFAULT '', INDEX(due)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS reading_index (
+ article_id BIGINT NOT NULL, case_id BIGINT NOT NULL, body MEDIUMTEXT NOT NULL,
+ fingerprint CHAR(64) NOT NULL, PRIMARY KEY(article_id,case_id), INDEX(fingerprint),
+ FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS wechat_accounts (
+ name VARCHAR(100) PRIMARY KEY, position INT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS wechat_publications (
+ article_id BIGINT PRIMARY KEY, account VARCHAR(100) NOT NULL,
+ FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE,
+ FOREIGN KEY(account) REFERENCES wechat_accounts(name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

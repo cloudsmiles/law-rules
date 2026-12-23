@@ -1,10 +1,12 @@
 <script setup>
+import Highlight from './Highlight.vue'
+import {shelf,storageError,readHash,bookmark,clearHistory,recordSearch,invalidateBooks} from './personal.js'
 import Reader from './Reader.vue'
 import LawBook from './LawBook.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
 import './statutes.css'
 import {ref,computed,onMounted,onUnmounted,nextTick} from 'vue'
-import {Scale,Search,Plus,Library,Inbox,Clock3,SlidersHorizontal,X,ArrowUpRight,BookOpen,ChevronRight,RotateCw,FileText,Trash2} from 'lucide-vue-next'
+import {Scale,BookmarkCheck,Search,Plus,Library,Inbox,Clock3,SlidersHorizontal,X,ArrowUpRight,BookOpen,ChevronRight,RotateCw,FileText,Trash2} from 'lucide-vue-next'
 const view=ref('library'), info=ref({counts:{},source:{}}), results=ref([]), jobs=ref([])
 const filters=ref(false), query=ref({}), page=ref(0), jobPage=ref(0)
 const jobState=ref(''), jobSource=ref(0), jobCounts=ref({}), jobList=ref(null)
@@ -19,7 +21,6 @@ const dialog=ref(''), urls=ref(''), draft=ref({}), error=ref(''), busy=ref(false
 const fields={Title:'案例标题',Docket:'案号',Court:'审理法院',Cause:'案由',Category:'案件类型',Decided:'裁判日期',Attribute:'案例属性',Origin:'案例原始出处'}
 const paragraphs={Facts:'基本案情',Focus:'争议焦点',Reasoning:'裁判理由',Outcome:'裁判结果',Holding:'裁判要旨'}
 const reading=ref(null), editingCase=ref(0)
-const loginNeeded=ref(false), username=ref('admin'), password=ref('')
 const catalogue=ref([]), lawQuery=ref(''), lawTarget=ref(null)
 const visibleBooks=computed(()=>catalogue.value.filter(c=>c.Name.replace(/[、\s]/g,'').includes(lawQuery.value.replace(/[《》、\s]/g,''))))
 const nextCheck=computed(()=>catalogue.value.map(b=>b.Due).filter(Boolean).sort()[0]?.slice(0,10))
@@ -35,16 +36,32 @@ function closeBook(i){
  else popReader()
 }
 let timer,toast
-function read(id,caseId){
- run(async()=>{
-   const article=await api('detail',{ID:+id})
-   history.pushState({lawReader:true},'')
-   reading.value={article,caseId:Number(caseId)||0}
- })
+const section=ref('all'),sort=ref(''),total=ref(0),applied=ref({})
+const personal=computed(()=>section.value==='saved'?shelf.value.saved:shelf.value.recent)
+const hasFilters=computed(()=>Object.values(applied.value).some(Boolean))
+const accounts=computed(()=>info.value.accounts||[])
+const libraryTop=ref(null)
+function sourceName(r){
+ if(r.source_id==='2')return '最高法官网'
+ if(r.source_id==='3'||r.author?.includes('转载'))return '公众号转载'
+ if(r.account)return r.account+' · 微信'
+ return r.author||'个人资料'
 }
+function fromLink(){
+ const m=location.hash.match(/^#read\/(\d+)\/(\d+)$/)
+ return m?[Number(m[1]),Number(m[2])]:null
+}
+async function loadReader(id,caseId,push){
+ const article=await api('detail',{ID:+id})
+ const cid=Number(caseId)||0
+ if(cid && !article.Cases?.some(c=>c.ID===cid))throw Error('这个案例已变更，请重新检索')
+ if(push) history.pushState({lawReader:true},'',readHash(id,cid))
+ reading.value={article,caseId:cid}
+}
+function read(id,caseId){run(()=>loadReader(id,caseId,true))}
 function leaveReader(){
- if(history.state?.lawReader)history.back()
- else reading.value=null
+ if(history.state?.lawReader && history.length>1)history.back()
+ else {reading.value=null;history.replaceState(null,'',location.pathname+location.search)}
 }
 function popReader(){
  if(lawTarget.value){
@@ -54,11 +71,14 @@ function popReader(){
    afterBook=undefined
    return
  }
- if(!reading.value)return
- if(dialog.value==='edit'){
+ if(dialog.value==='edit'&&reading.value){
    dialog.value=''
-   history.pushState({lawReader:true},'')
- }else reading.value=null
+   history.pushState({lawReader:true},'',readHash(reading.value.article.ID,reading.value.caseId))
+   return
+ }
+ const link=fromLink()
+ if(link)run(()=>loadReader(...link,false))
+ else reading.value=null
 }
 function editReading(caseId){
  editingCase.value=caseId
@@ -67,32 +87,10 @@ function editReading(caseId){
  dialog.value='edit'
  if(caseId)nextTick(()=>document.querySelector('.panel .case-edit[open]')?.scrollIntoView({block:'start'}))
 }
-const local = location.hostname==='127.0.0.1' && location.protocol==='http:'
-if(local && /^#login=[a-f0-9]{32}$/.test(location.hash)){
- sessionStorage.setItem('law-auth',location.hash.slice(7))
- history.replaceState(null,'',location.pathname)
-}
 async function api(action,data={}){
- const headers={'Content-Type':'application/json'}
- const key=local && sessionStorage.getItem('law-auth')
- if(key)headers.Authorization='Basic '+btoa('admin:'+key)
- const res=await fetch('./api/'+action,{method:'POST',headers,body:JSON.stringify(data)})
- if(local && res.status===401){
-   sessionStorage.removeItem('law-auth')
-   loginNeeded.value=true
-   throw Error(key?'登录信息无效，请重试':'')
- }
- if(!res.ok)throw Error(await res.text())
+ const res=await fetch('./api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(!res.ok)throw Error(res.status===401?'需要重新打开站点':await res.text())
  return res.json()
-}
-function login(){
- run(async()=>{
-   if(username.value!=='admin'||!/^[\x20-\x7e]+$/.test(password.value))throw Error('登录信息无效，请重试')
-   sessionStorage.setItem('law-auth',password.value)
-   password.value=''
-   await refresh()
-   loginNeeded.value=false
- })
 }
 async function run(fn){
  if(busy.value)return
@@ -100,14 +98,24 @@ async function run(fn){
  try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}
 }
 function notify(s){notice.value=s;clearTimeout(toast);toast=setTimeout(()=>notice.value='',3500)}
+async function loadResults(q,p,record=false){
+ const filter={...q}
+ const data=await api('library',{Filter:{...filter,Sort:sort.value,Page:p}})
+ results.value=data.Items;total.value=data.Total;page.value=data.Page
+ applied.value=filter
+ if(record)recordSearch(filter)
+}
+let jobVersion=0
 async function refresh(){
- info.value=await api('overview')
- if(view.value==='jobs')await loadJobs(jobState.value,jobSource.value,jobPage.value)
- else if(view.value==='codes')catalogue.value=await api('catalogue')
- else results.value=await api('search',{Filter:{...query.value,Page:page.value}})
+ const other=view.value==='jobs'?loadJobs(jobState.value,jobSource.value,jobPage.value):
+ view.value==='codes'?api('catalogue').then(data=>{catalogue.value=data;invalidateBooks(data)}):
+ loadResults(applied.value,page.value)
+ await Promise.all([api('overview').then(v=>{info.value=v}),other])
 }
 async function loadJobs(state,source,page){
+ const version=++jobVersion
  const data=await api('jobs',{State:state,SourceID:source,Page:page,WithCounts:true})
+ if(version!==jobVersion)return
  jobs.value=data.Items
  jobCounts.value=data.Counts
  jobPage.value=data.Page
@@ -128,14 +136,20 @@ function removeJob(j){
   notify('任务已删除')
  })
 }
-function search(record=true,p=0){run(async()=>{
- page.value=p
- results.value=await api('search',{Filter:{...query.value,Page:p,Record:record}})
- info.value=await api('overview')
+function search(record=true,p=0,filter=query.value){run(async()=>{
+ section.value='all'
+ await loadResults(filter,p,record)
+ await nextTick()
+ if(libraryTop.value?.getBoundingClientRect().top<0)libraryTop.value.scrollIntoView({block:'start'})
 })}
 function previous(h){
- query.value={Query:h.query,Court:h.court,Cause:h.cause,Since:h.since_date}
- filters.value=!!(h.court||h.cause||h.since_date);search()
+ query.value={Query:h.query,Court:h.court,Cause:h.cause,Since:h.since_date,Account:h.account}
+ filters.value=!!(h.court||h.cause||h.since_date||h.account);search()
+}
+function accountSearch(name){
+ if(busy.value)return
+ view.value='library';filters.value=true;query.value={Account:name}
+ search(false)
 }
 function change(v){if(!busy.value){view.value=v;run(refresh)}}
 function edit(id){
@@ -158,7 +172,7 @@ function save(){run(async()=>{
  await api('save',{Article:draft.value})
  dialog.value=''
  if(reading.value)leaveReader()
- else{view.value='library';query.value={};page.value=0}
+ else{view.value='library';query.value={};applied.value={};section.value='all';page.value=0}
  notify('文章已保存');await refresh()
 })}
 function enqueue(){run(async()=>{
@@ -167,27 +181,26 @@ function enqueue(){run(async()=>{
  urls.value='';dialog.value='';view.value='jobs';jobPage.value=0;jobState.value='';jobSource.value=0;await refresh()
 })}
 function command(action,id){run(async()=>{await api(action,{ID:+id||0});await refresh()})}
+let polling=false
+async function poll(){
+ if(document.hidden||polling||busy.value||view.value!=='jobs'||reading.value||dialog.value)return
+ polling=true
+ try{
+  const [summary]=await Promise.all([api('overview'),loadJobs(jobState.value,jobSource.value,jobPage.value)])
+  if(!busy.value && view.value==='jobs')info.value=summary
+ }catch{notify('任务状态更新失败，将自动重试')}finally{polling=false}
+}
 onMounted(()=>{
  window.addEventListener('popstate',popReader)
- if(local && !sessionStorage.getItem('law-auth'))loginNeeded.value=true
- else run(refresh)
- timer=setInterval(()=>{if(view.value==='jobs'&&!loginNeeded.value&&!reading.value&&!dialog.value&&!error.value)run(refresh)},15000)
+ document.addEventListener('visibilitychange',poll)
+ const link=fromLink()
+ run(()=>Promise.all([refresh(),link?loadReader(...link,false):null]))
+ timer=setInterval(poll,30000)
 })
-onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(timer);clearTimeout(toast)})
+onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.removeEventListener('visibilitychange',poll);clearInterval(timer);clearTimeout(toast)})
 </script>
 <template>
-<main v-if="loginNeeded" class="local-login">
- <form @submit.prevent="login">
-   <div class="row login-brand"><strong><Scale/> 法研</strong><ThemeSwitch/></div>
-   <h1>登录本地知识库</h1>
-   <label>用户名<input required v-model.trim="username" autocomplete="username"></label>
-   <label>密码<input required type="password" v-model="password" autocomplete="current-password"></label>
-   <p v-if="error" role="alert">{{error}}</p>
-   <button class="primary" :disabled="busy">登录</button>
-   <small>也可以双击项目中的 start.cmd 自动登录。</small>
- </form>
-</main>
-<div v-else :inert="!!reading || !!dialog">
+<div :inert="!!reading || !!dialog">
 <header><div class="bar">
  <strong><Scale/> 法研 <small>案例知识库</small></strong>
  <nav><button :class="{active:view==='library'}" @click="change('library')"><Library/>资料库</button>
@@ -198,34 +211,60 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(
 
 <main v-if="view==='library'">
  <section class="hero">
- <div class="eyebrow">最高人民法院 · 公众号与官网案例</div>
+ <div class="eyebrow">最高法官网与法律公众号</div>
  <h1>案例与文章检索</h1>
  <form @submit.prevent="search()">
- <div class="search"><Search/><input aria-label="搜索" v-model="query.Query" placeholder="输入关键词、案号或法条名称">
+ <div class="search"><Search/><input aria-label="搜索" v-model="query.Query" placeholder="搜索关键词、案号或法条">
  <button type="button" @click="filters=!filters"><SlidersHorizontal/>筛选</button>
  <button class="primary">搜索</button></div>
  <div v-if="filters" class="grid">
+ <label>微信公众号<select v-model="query.Account"><option :value="undefined">全部来源</option><option v-for="a in accounts" :key="a.name" :value="a.name">{{a.name}}（{{a.total}}）</option></select></label>
  <label>审理法院<input v-model="query.Court"></label><label>案由<input v-model="query.Cause"></label>
  <label>发布起始日期<input type="date" v-model="query.Since"></label></div>
  </form></section>
  <div class="columns"><section>
- <div class="row"><h2>{{Object.values(query).some(Boolean)?'检索结果':'最近入库'}}</h2>
- <button v-if="Object.values(query).some(Boolean)" @click="query={};search(false)">清除条件</button></div>
+ <div class="library-tools" ref="libraryTop">
+  <div class="library-tabs" aria-label="资料分类">
+   <button v-for="(label,key) in {all:hasFilters?'检索结果':'全部资料',recent:'最近阅读',saved:'我的收藏'}" :key="key" :aria-pressed="section===key" @click="section=key">{{label}} <small>{{key==='all'?total:shelf[key].length}}</small></button>
+  </div>
+  <select v-if="section==='all'" v-model="sort" aria-label="结果排序" :disabled="busy" @change="search(false,0,applied)">
+   <option value="">{{hasFilters?'按相关度':'最近入库'}}</option>
+   <option value="date">按发布日期</option>
+   <option v-if="hasFilters" value="recent">最近入库</option>
+  </select>
+ </div>
+ <small v-if="storageError" role="alert">浏览器存储不可用，收藏和进度只能临时保留。</small>
+ <template v-if="section!=='all'">
+  <div class="row"><small>仅保存在当前浏览器</small><button v-if="section==='recent'&&personal.length" @click="clearHistory('recent')">清空阅读记录</button></div>
+  <article v-for="r in personal" :key="r.hash">
+   <div class="row"><span class="tag">{{r.cid?'案例':'文章'}}</span><small v-if="section==='recent'">已读 {{Math.round(r.progress*100)}}%</small>
+   <button v-else @click="bookmark(r)" aria-label="取消收藏"><BookmarkCheck/>已收藏</button></div>
+   <h3><button class="result-title" @click="read(r.id,r.cid)">{{r.title}}<ChevronRight/></button></h3>
+   <small v-if="r.cid">{{r.article}}</small>
+   <progress v-if="section==='recent'" :value="r.progress" max="1"></progress>
+  </article>
+  <article v-if="!personal.length" class="empty"><BookOpen/><h3>{{section==='saved'?'阅读时点击书签即可收藏':'还没有阅读记录'}}</h3><button @click="section='all'">浏览资料</button></article>
+ </template>
+ <template v-else>
+ <div v-if="hasFilters" class="row"><small>{{[applied.Query,applied.Account,applied.Court,applied.Cause,applied.Since].filter(Boolean).join(' · ')}} · {{total}} 条</small>
+ <button @click="query={};sort='';search(false)">清除条件</button></div>
  <article v-for="r in results.slice(0,20)" :key="r.id+'-'+r.case_id">
- <div class="row"><span class="tag">{{r.case_id?'案例':r.kind}}</span><small>{{r.docket||r.published}}</small>
-</div>
- <h3><button class="result-title" @click="read(r.id,r.case_id)">{{r.title||r.article}} <ChevronRight/></button></h3>
- <p class="snippet">{{r.summary}}</p><div class="row"><small>{{[r.source_id==='2'?'最高法官网':r.author?.includes('转载')?'最高法微信（转载）':'最高法微信',r.court,r.cause,r.article].filter(Boolean).join(' · ')}}</small>
- <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.url.startsWith('https://xinwen.bjd.com.cn/')?'转载页':'原文'}}<ArrowUpRight/></a></div>
+ <div class="row"><span class="tag">{{r.case_id?'案例':r.kind}}</span><small><Highlight :text="r.docket||r.published" :query="applied.Query"/></small></div>
+ <h3><button class="result-title" @click="read(r.id,r.case_id)"><span><Highlight :text="r.title||r.article" :query="applied.Query"/></span> <ChevronRight/></button></h3>
+ <p class="snippet"><Highlight :text="r.summary" :query="applied.Query"/></p>
+ <div class="result-foot"><small><Highlight :text="[sourceName(r),r.court,r.cause,r.title&&r.article].filter(Boolean).join(' · ')" :query="applied.Query"/></small>
+ <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.alternate?(r.source_id==='2'?'官网原文':'微信原文'):r.source_id==='3'?'转载页':'原文'}}<ArrowUpRight/></a>
+ <a v-if="r.alternate" :href="r.alternate" target="_blank" rel="noreferrer">{{r.alternate.includes('mp.weixin.qq.com')?'微信原文':r.alternate.includes('court.gov.cn')?'官网原文':'另一来源'}}<ArrowUpRight/></a></div>
  </article>
- <article v-if="!results.length" class="empty"><BookOpen/><h3>{{busy?'正在检索…':info.counts.articles>0?'没有符合条件的资料':'资料库还没有文章'}}</h3>
- <button @click="dialog='import'">导入微信文章</button></article>
- <div class="row"><button v-if="page" @click="search(false,page-1)">上一页</button><button v-if="results.length>20" @click="search(false,page+1)">下一页</button></div>
+ <article v-if="!results.length" class="empty"><BookOpen/><h3>{{busy?'正在检索…':applied.Account?'该公众号暂无匹配的已入库原文':total===0&&hasFilters?'没有符合条件的资料':'资料库还没有文章'}}</h3>
+ <button v-if="applied.Account" @click="change('jobs')">查看采集任务</button><button v-else-if="!hasFilters" @click="dialog='import'">导入文章</button></article>
+ <div v-if="total>20" class="row"><button :disabled="!page||busy" @click="search(false,page-1,applied)">上一页</button><small>{{page+1}} / {{Math.ceil(total/20)}}</small><button :disabled="busy||results.length<=20" @click="search(false,page+1,applied)">下一页</button></div>
+ </template>
  </section>
  <aside><article><h2>馆藏概览</h2><div class="stats"><div v-for="(name,k) in {articles:'文章',cases:'案例',laws:'法条'}" :key="k"><b>{{info.counts[k]||0}}</b>{{name}}</div></div>
 </article>
- <article><h2><Clock3/>最近搜索</h2><button class="history" v-for="h in info.history" :key="h.id" @click="previous(h)">{{[h.query,h.court,h.cause,h.since_date].filter(Boolean).join(' · ')}}</button>
- <small v-if="!info.history?.length">暂无搜索记录</small></article></aside></div>
+ <article><h2><Clock3/>最近搜索<button class="push" v-if="shelf.history.length" @click="clearHistory('history')"><small>清空</small></button></h2><button class="history" v-for="h in shelf.history" :key="h.id" @click="previous(h)">{{[h.query,h.account,h.court,h.cause,h.since_date].filter(Boolean).join(' · ')}}</button>
+ <small v-if="!shelf.history?.length">暂无搜索记录</small></article></aside></div>
 </main>
 <main v-else-if="view==='codes'" class="law-shelf">
  <div class="row"><div><h1>法规库</h1><small>本地收录 {{catalogue.filter(b=>b.Downloaded).length}} 份 · 每周自动检查<span v-if="nextCheck"> · 下次 {{nextCheck}}</span></small></div>
@@ -245,16 +284,27 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(
 </main>
 <main v-else>
  <div class="row"><h1>采集任务</h1><button @click="run(refresh)"><RotateCw/>刷新</button></div>
+ <section class="channels" aria-label="微信公众号">
+  <div class="row"><h2>微信公众号 <small>{{accounts.length}} 个</small></h2><small>点选账号查看原文</small></div>
+  <div v-if="info.collector" class="collector-line"><span class="tag">{{info.collector.Online?(info.collector.Paused?'已暂停':'在线'):'暂未连接'}}</span><span>Windows · {{info.collector.Account||'全部账号'}}</span> <span>待正文 {{info.collector.Pending}} · 待上送 {{info.collector.Ready}}</span><small>最近报告 {{info.collector.Last}}</small></div>
+  <p v-else-if="info.wechatIngest"><small>尚未收到 Windows 采集端状态。采集端持续运行时会定期报告进度。</small></p>
+  <div class="channel-grid">
+   <button v-for="a in accounts" :key="a.name" @click="accountSearch(a.name)" :disabled="busy">
+    <span>{{a.name}}</span><b>{{a.total}} 篇</b>
+    <small>{{a.last_ok?'最近入库 '+a.last_ok.slice(0,16):'尚无已入库原文'}}</small>
+   </button>
+  </div>
+ </section>
  <details class="source-options">
  <summary>采集来源与设置 <small v-for="s in info.sources" :key="s.id">{{sourceNames[s.id]}} · {{s.id==='1'&&info.receiveOnly?'接收上送':s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'运行中'}}</small></summary>
  <article v-for="s in info.sources" :key="s.id">
  <template v-if="s.id==='1'&&info.receiveOnly">
- <div class="row"><h2>最高人民法院公众号 · 接收 Windows 上送</h2><span class="tag">仅接收</span></div>
+ <div class="row"><h2>微信公众号 · 接收 Windows 上送</h2><span class="tag">仅接收</span></div>
  <p>采集、断点恢复和失败重试在 Windows 电脑上执行。此服务器只接收并整理公众号原文。</p>
  <small>已完成 {{s.done||0}} 篇　最近入库 {{s.last_ok||'暂无'}}</small>
  </template>
  <template v-else>
- <div class="row"><h2>{{s.id==='3'?'北京日报 · 最高法公众号转载':s.id==='2'?'最高法官网 · 典型案例':'最高人民法院公众号'}} · {{s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'自动采集'}}</h2>
+ <div class="row"><h2>{{s.id==='3'?'北京日报 · 最高法公众号转载':s.id==='2'?'最高法官网 · 典型案例':'微信公众号'}} · {{s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'自动采集'}}</h2>
  <button @click="command(s.enabled==='1'?'disable':'enable',s.id)">{{s.enabled==='1'?'暂停来源':'恢复来源'}}</button></div>
  <div class="row"><span>已完成 {{s.done||0}} 篇<span v-if="+s.manual">　人工完成 {{s.manual}} 篇</span>　排队 {{s.queued||0}} 篇　待处理 {{s.failed||0}} 篇</span><span>{{s.message||'等待检查'}}</span></div>
  <p v-if="s.id==='2'">自动回补近一年发布的案例，之后每 6 小时复查。当前计划检查第 {{s.page_no}} 页。</p>
@@ -309,10 +359,10 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(
  </section>
 </main>
 </div>
-<Reader v-if="reading" v-show="!loginNeeded" v-bind="reading" :editing="!!dialog" @statute="openBook" @close="leaveReader" @edit="editReading"/>
+<Reader v-if="reading" v-bind="reading" :editing="!!dialog" @statute="openBook" @close="leaveReader" @edit="editReading"/>
 <LawBook v-if="lawTarget" :target="lawTarget" :api="api" @close="closeBook"/>
-<div v-if="!loginNeeded && (error||notice)" role="alert" :class="['toast',{error}]" @click="error=notice=''">{{error||notice}}{{error?' ×':''}}</div>
-<div v-if="dialog" v-show="!loginNeeded" class="shade" @click.self="dialog==='import' && (dialog='')">
+<div v-if="error||notice" role="alert" :class="['toast',{error}]" @click="error=notice=''">{{error||notice}}{{error?' ×':''}}</div>
+<div v-if="dialog" class="shade" @click.self="dialog==='import' && (dialog='')">
  <section role="dialog" aria-modal="true" :class="['panel',dialog]">
  <div class="row"><h2>{{dialog==='import'?'导入文章':'编辑文章与案例'}}</h2><button aria-label="关闭" @click="dialog='';error=''"><X/></button></div>
  <form v-if="dialog==='import'" @submit.prevent="enqueue">
@@ -321,7 +371,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(
  <div class="row"><button type="button" @click="edit()"><FileText/>手动录入</button><button class="primary" :disabled="busy">加入采集队列</button></div>
  </form>
  <form v-else @submit.prevent="save">
- <p>文章来源 · {{draft.URL?.startsWith('https://www.court.gov.cn/')?'最高人民法院官网':draft.Author?.includes('转载')?draft.Author:'最高人民法院公众号'}} <a v-if="draft.URL" :href="draft.URL" target="_blank" rel="noreferrer">{{draft.URL.startsWith('https://xinwen.bjd.com.cn/')?'查看转载页':'查看原文'}} ↗</a></p>
+ <p>文章来源 · {{draft.URL?.startsWith('https://www.court.gov.cn/')?'最高人民法院官网':draft.Author?.includes('转载')?draft.Author:'微信公众号'}} <a v-if="draft.URL" :href="draft.URL" target="_blank" rel="noreferrer">{{draft.URL.startsWith('https://xinwen.bjd.com.cn/')?'查看转载页':'查看原文'}} ↗</a></p>
  <label>文章链接<input v-model="draft.URL" :readonly="!!draft.ID" placeholder="可选"></label>
  <label>文章标题<input required v-model="draft.Title"></label>
  <div class="grid"><label>作者<input v-model="draft.Author"></label><label>发布时间<input placeholder="YYYY-MM-DD" v-model="draft.Published"></label><label>文章类型<input v-model="draft.Kind"></label></div>

@@ -1,0 +1,65 @@
+.library-tabs,.library-tools,.result-foot,.mark-row,.channel-grid button{display:flex;align-items:center;gap:8px}
+.library-tools{justify-content:space-between;flex-wrap:wrap;scroll-margin-top:12px;margin-bottom:16px}
+.library-tabs{gap:4px;flex-wrap:wrap}
+.library-tabs button{gap:5px;color:var(--secondary);font-weight:600}
+.library-tabs button[aria-pressed=true],.reader-actions button[aria-pressed=true]{color:var(--green);background:var(--selected)}
+.library-tabs button[aria-pressed=true] small{color:inherit}
+.library-tabs small{font-weight:400;font-variant-numeric:tabular-nums}
+.library-tools select,.hero select{background:var(--field);color:var(--ink);border-radius:8px;border:1px solid var(--line);padding:7px 9px;font:inherit;font-size:14px;max-width:100%}
+.hero .grid label{color:#e7f7ef}
+.hero select{display:block;width:100%;margin:4px 0 10px;min-height:45px}
+.result-foot{justify-content:flex-start;flex-wrap:wrap}
+.result-foot small{flex:1 1 220px;overflow-wrap:anywhere}
+.result-foot a{font-size:13px;padding:5px 2px;gap:3px}
+.result-foot svg,.related-cases svg{width:15px;height:15px}
+.result-title span{min-width:0}
+mark,.mark-row button:first-child:hover{background:#ffedb2;color:#503900;border-radius:2px}
+progress{display:block;accent-color:var(--green);width:100%;height:5px;margin-top:14px;border:none}
+.channels{margin-bottom:20px}
+.channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.channel-grid button{border:1px solid var(--line);background:var(--surface);padding:14px 16px;align-items:flex-start;flex-direction:column;gap:5px;text-align:left;min-width:0;line-height:1.5}
+.channel-grid button:hover{background:var(--hover);border-color:var(--green)}
+.channel-grid button span{color:var(--heading);font-weight:600;overflow-wrap:anywhere}
+.channel-grid b{color:var(--green);font:600 17px/1.5 sans-serif}
+.channel-grid small{font-size:12px}
+.reader-actions .save-item[aria-pressed=true] svg{fill:currentColor}
+.reader .reader-actions{gap:12px}
+.reader .reader-actions button{white-space:nowrap}
+.reader .reader-actions .wide{margin:0}
+.memo-panel{background:var(--surface);border-bottom:1px solid var(--line);padding:8px max(calc((100vw - 840px)/2),18px) 16px;max-height:43vh;overflow:auto;overscroll-behavior:contain}
+.memo-panel strong{font:600 16px sans-serif;letter-spacing:0}
+.memo-panel .row{margin:0 0 4px}
+.memo-panel textarea{font-size:16px;line-height:1.65;resize:vertical}
+.mark-row{justify-content:space-between;border-bottom:1px solid var(--line)}
+.mark-row button:first-child{text-align:left;justify-content:flex-start;overflow-wrap:anywhere;min-width:0}
+.reader .mark-action,.reader-feedback{position:absolute;z-index:3;bottom:calc(72px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--primary);color:white;box-shadow:0 2px 18px #0002;padding:10px 20px;border-radius:20px;white-space:nowrap}
+.reader-feedback{background:var(--ink);color:var(--surface);pointer-events:none}
+::highlight(law-mark){background-color:rgba(236,184,47,.35);text-decoration:underline #d59b25}
+.related-cases{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:15px}
+.related-cases a{padding:10px 0;justify-content:space-between;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.related-cases h4{margin:4px 0 8px}
+@media(max-width:900px){
+ .channel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .reader .reader-actions{gap:3px}
+}
+@media(max-width:680px){
+ .library-tabs{width:100%;justify-content:space-between}
+ .library-tabs button{padding:6px 5px;font-size:14px;min-height:40px}
+ .library-tools{margin-bottom:10px;gap:6px}
+ .library-tools select{margin-left:auto;padding:5px 8px}
+ .channel-grid{gap:8px}
+ .channel-grid button{padding:12px;gap:3px}
+ .channel-grid button span{font-size:14px}
+ .result-foot a{min-height:36px}
+ .reader .reader-actions{padding:0 5px;gap:1px;max-width:100%}
+ .reader .reader-actions button{padding:4px;min-width:32px}
+ .reader .reader-actions .return{margin:0}
+ .reader .reader-actions .font-size{gap:0}
+ .reader .font-size button{width:32px}
+ .reader .reader-actions svg{width:17px}
+ .reader .reader-actions .wide{display:none}
+ .reader .reader-actions .theme-switch{flex-shrink:0}
+ .reader .reader-actions .unit{display:none}
+}
+@media(max-width:360px){.reader-actions .return svg{display:none}.reader .reader-actions{padding:0 2px}}
+.collector-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;font-size:14px;padding:10px 0 16px;color:var(--secondary)}

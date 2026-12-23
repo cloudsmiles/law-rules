@@ -9,10 +9,30 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
+
+var wechatAccounts = []string{account, "广东省高级人民法院", "中山市中级人民法院", "山东高法", "上海一中法院", "人民法院报", "最高判例实务", "最高裁判研究"}
+
+func initAccounts() {
+	for i, name := range wechatAccounts {
+		exec(db, "INSERT IGNORE INTO wechat_accounts(name,position) VALUES(?,?)", name, i)
+	}
+	exec(db, `INSERT IGNORE INTO wechat_publications(article_id,account)
+ SELECT a.id,w.name FROM articles a JOIN wechat_accounts w ON w.name=a.author JOIN jobs j ON j.article_id=a.id
+ WHERE a.source_id=1 AND a.status='已入库' AND a.url LIKE 'https://mp.weixin.qq.com/s%' AND j.state='已完成'`)
+}
+
+func accountOverview() []map[string]string {
+	return rows(db, `SELECT w.name,COUNT(a.id) total,MAX(a.fetched) last_ok,MAX(NULLIF(a.published,'')) latest
+ FROM wechat_accounts w LEFT JOIN wechat_publications p ON p.account=w.name
+ LEFT JOIN articles a ON a.id=p.article_id AND a.status='已入库'
+ GROUP BY w.name,w.position ORDER BY w.position`)
+}
 
 // 只接收公开文章字段。客户端没有指定数据库 ID、修改文章和读取资料的权限。
 type wechatPost struct {
@@ -50,8 +70,8 @@ func publicArticleURL(s string) string {
 }
 
 func (p wechatPost) article() Article {
-	a := Article{Title: strings.TrimSpace(p.Title), Author: account, URL: publicArticleURL(p.URL), Original: strings.TrimSpace(p.Original), Published: p.Published}
-	require(p.Account == account && a.URL != "" && a.Title != "" && !strings.ContainsAny(a.Title, "\r\n") && utf8.RuneCountInString(a.Title) <= 512 && utf8.RuneCountInString(a.Original) >= 40, "公众号、地址或正文不符合要求")
+	a := Article{Title: strings.TrimSpace(p.Title), Author: p.Account, URL: publicArticleURL(p.URL), Original: strings.TrimSpace(p.Original), Published: p.Published}
+	require(slices.Contains(wechatAccounts, p.Account) && a.URL != "" && a.Title != "" && !strings.ContainsAny(a.Title, "\r\n") && utf8.RuneCountInString(a.Title) <= 512 && utf8.RuneCountInString(a.Original) >= 40, "公众号、地址或正文不符合要求")
 	if a.Published != "" {
 		_, e := time.Parse("2006-01-02 15:04:05", a.Published)
 		require(e == nil, "发布时间格式错误")
@@ -82,6 +102,7 @@ func receiveWechat(a Article) string {
 			exec(tx, "INSERT INTO jobs(article_id,batch_id) VALUES(?,?)", a.ID, batch)
 		}
 		save(tx, &a, false)
+		exec(tx, "INSERT INTO wechat_publications(article_id,account) VALUES(?,?)", a.ID, a.Author)
 		exec(tx, "UPDATE jobs SET state='已完成', reason='Windows 公众号上送' WHERE article_id=?", a.ID)
 		exec(tx, "UPDATE sources SET last_ok=NOW() WHERE id=1")
 	})
@@ -89,6 +110,27 @@ func receiveWechat(a Article) string {
 }
 
 func receiveOnly() bool { return os.Getenv("WECHAT_RECEIVE_ONLY") == "1" }
+
+type collectorStatus struct {
+	Account        string
+	Ready, Pending int
+	Paused         bool
+}
+
+var monitor struct {
+	sync.Mutex
+	collectorStatus
+	last time.Time
+}
+
+func recentCollector() any {
+	monitor.Lock()
+	defer monitor.Unlock()
+	if monitor.last.IsZero() {
+		return nil
+	}
+	return map[string]any{"Account": monitor.Account, "Ready": monitor.Ready, "Pending": monitor.Pending, "Paused": monitor.Paused, "Last": monitor.last.Format("2006-01-02 15:04:05"), "Online": time.Since(monitor.last) < 4*time.Minute}
+}
 
 func wechatIngest(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +156,19 @@ func wechatIngest(token string) http.HandlerFunc {
 				}
 			}
 		}()
+		if r.URL.Path == "/api/collector/wechat/status" {
+			var status collectorStatus
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+			dec.DisallowUnknownFields()
+			require(dec.Decode(&status) == nil && dec.Decode(new(any)) == io.EOF && (status.Account == "" || slices.Contains(wechatAccounts, status.Account)) && status.Ready >= 0 && status.Pending >= 0, "状态无效")
+			monitor.Lock()
+			monitor.last = time.Now()
+			monitor.collectorStatus = status
+			monitor.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			check(json.NewEncoder(w).Encode(map[string]string{"result": "ok"}))
+			return
+		}
 		var p wechatPost
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
 		decoder.DisallowUnknownFields()

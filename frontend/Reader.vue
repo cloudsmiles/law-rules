@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, BookOpen, List, PencilLine, X, Minus, Plus, FileText } from 'lucide-vue-next'
+import { computed, ref, onMounted, onBeforeUnmount, onUnmounted, nextTick, watch } from 'vue'
+import {shelf,bookmark,remember,readHash} from './personal.js'
+import { Bookmark, NotebookPen, Link2, Highlighter, ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, BookOpen, List, PencilLine, X, Minus, Plus, FileText } from 'lucide-vue-next'
 import { caseMetadata, caseSections, caseTitle, formatLines, linesOf, webLinks } from './reading.js'
 import LinkedText from './LinkedText.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
@@ -25,7 +26,7 @@ try {
   if ([16,18,20,22,24].includes(saved)) size.value = saved
 } catch { /* 浏览器可禁用本地存储 */ }
 
-const source = computed(() => props.article.URL?.startsWith('https://www.court.gov.cn/') ? '最高人民法院官网' : '最高人民法院公众号')
+const source = computed(() => props.article.URL?.startsWith('https://www.court.gov.cn/') ? '最高人民法院官网' : (props.article.Author||'微信公众号'))
 const sections = computed(() => caseSections(props.article.Cleaned, cases.value))
 const caseLines = computed(() => sections.value.get(current.value))
 const title = computed(() => selected.value ? caseTitle(selected.value.Title) : props.article.Title)
@@ -69,6 +70,127 @@ const words = computed(() => blocks.value.reduce((n,b) => n + b.text.replace(/\s
 const tabTitle = document.title
 const opener = document.activeElement
 
+const entry=computed(()=>({id:props.article.ID,cid:selected.value?.ID||0,hash:readHash(props.article.ID,selected.value?.ID),title:title.value,article:props.article.Title}))
+const isSaved=computed(()=>shelf.value.saved.some(item=>item.hash===entry.value.hash))
+const memoOpen=ref(false),memo=ref(''),marks=ref([]),picked=ref(null),memoError=ref(false)
+const noteKey=()=> 'law-notes:'+location.pathname+entry.value.hash
+const blocksInView=()=>[...scroller.value?.querySelectorAll('.prose > *')||[]]
+let saveTimer,restoring=false,feedbackTimer
+const feedback=ref('')
+function message(text){
+ clearTimeout(feedbackTimer)
+ feedback.value=text
+ feedbackTimer=setTimeout(()=>feedback.value='',2200)
+}
+function persistNotes(){
+ try{
+  const key=noteKey()
+  if(memo.value||marks.value.length)localStorage.setItem(key,JSON.stringify({note:memo.value,marks:marks.value}))
+  else localStorage.removeItem(key)
+  memoError.value=false
+ }catch{memoError.value=true}
+}
+function noteText(event){memo.value=event.target.value;persistNotes()}
+function selection(){
+ picked.value=null
+ if(original.value||props.editing||document.querySelector('.law-book[open]'))return
+ const sel=window.getSelection()
+ if(!sel?.rangeCount||sel.isCollapsed)return
+ const range=sel.getRangeAt(0)
+ const blocks=blocksInView()
+ const items=[]
+ for(let i=0;i<blocks.length;i++){
+  const el=blocks[i]
+  if(!range.intersectsNode(el))continue
+  const prefix=document.createRange()
+  prefix.selectNodeContents(el)
+  let start=0,end=el.textContent.length
+  if(el.contains(range.startContainer)){prefix.setEnd(range.startContainer,range.startOffset);start=prefix.toString().length}
+  if(el.contains(range.endContainer)){prefix.setEnd(range.endContainer,range.endOffset);end=prefix.toString().length}
+  const quote=el.textContent.slice(start,end)
+  if(quote.trim())items.push({i,start,quote})
+ }
+ if(items.length)picked.value=items
+}
+function position(mark){
+ const el=blocksInView()[mark.i]
+ if(!el)return
+ const start=el.textContent.startsWith(mark.quote,mark.start)?mark.start:el.textContent.indexOf(mark.quote)
+ if(start<0)return
+ const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+ const range=document.createRange()
+ let offset=0,node
+ while((node=walker.nextNode())){
+   const end=offset+node.length
+   if(start>=offset&&start<end)range.setStart(node,start-offset)
+   if(start+mark.quote.length<=end){range.setEnd(node,start+mark.quote.length-offset);return range}
+   offset=end
+ }
+}
+function paint(){
+ const css=window.CSS?.highlights
+ if(!css)return
+ css.delete('law-mark')
+ if(original.value||!marks.value.length)return
+ const ranges=marks.value.map(position).filter(Boolean)
+ if(ranges.length)css.set('law-mark',new Highlight(...ranges))
+}
+function addMark(){
+ for(const m of picked.value||[]){
+  if(!marks.value.some(x=>m.i===x.i&&m.start===x.start&&m.quote===x.quote))marks.value.push(m)
+ }
+ persistNotes()
+ window.getSelection()?.removeAllRanges()
+ picked.value=null
+ paint()
+ message(memoError.value?'当前浏览器无法保存划线':'已添加到本机笔记')
+}
+function removeMark(i){marks.value.splice(i,1);persistNotes();paint()}
+async function locateMark(m){
+ if(original.value){original.value=false;await nextTick();paint()}
+ if(!position(m)){message('正文已修改，保留了原摘录');return}
+ memoOpen.value=false
+ await nextTick()
+ blocksInView()[m.i].scrollIntoView({block:'center'})
+}
+function storePosition(){
+ clearTimeout(saveTimer)
+ if(!restoring&&!original.value)remember(entry.value,progress.value)
+}
+function onScroll(){
+ measure()
+ if(!restoring&&!original.value){clearTimeout(saveTimer);saveTimer=setTimeout(storePosition,400)}
+}
+function restore(){
+ restoring=true
+ clearTimeout(saveTimer)
+ picked.value=null;memoOpen.value=false
+ let data
+ try{data=JSON.parse(localStorage.getItem(noteKey()))}catch{}
+ memo.value=data?.note||''
+ marks.value=Array.isArray(data?.marks)?data.marks:[]
+ const previous=shelf.value.recent.find(item=>item.hash===entry.value.hash)
+ history.replaceState(history.state,'',entry.value.hash)
+ const el=scroller.value
+ el.scrollTop=!original.value&&previous?previous.progress*Math.max(0,el.scrollHeight-el.clientHeight):0
+ measure()
+ restoring=false
+ storePosition()
+ paint()
+}
+async function copyLink(){
+ try{
+  if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(location.href)
+  else {
+   const field=document.createElement('textarea')
+   field.value=location.href
+   field.style.cssText='position:fixed;left:0;top:0;opacity:0'
+   document.body.appendChild(field)
+   try{field.select();if(!document.execCommand('copy'))throw Error()}finally{field.remove()}
+  }
+  message('已复制当前阅读链接')
+ }catch{message('可从浏览器地址栏复制当前链接')}
+}
 function measure() {
   const el = scroller.value
   if (!el) return
@@ -92,11 +214,12 @@ function revealChapter(){
   if (active && active.offsetWidth) active.scrollIntoView({block:'nearest'})
 }
 function choose(id = 0, raw = false) {
+  storePosition()
   sheet.value?.close()
   current.value = id
   original.value = raw
   nextTick(() => {
-    scroller.value.scrollTop = 0
+    restore()
     headline.value?.focus({preventScroll:true})
     revealChapter()
     measure()
@@ -111,7 +234,11 @@ function showMenu() {
   sheet.value.querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest'})
 }
 watch(title, value => {document.title = value + ' · 法研'}, {immediate:true})
+onBeforeUnmount(storePosition)
 onMounted(() => {
+  restore()
+  document.addEventListener('selectionchange',selection)
+  window.addEventListener('pagehide',storePosition)
   revealChapter()
   measure()
   toolbar.value.focus({preventScroll:true})
@@ -119,6 +246,10 @@ onMounted(() => {
   window.addEventListener('keydown',escape)
 })
 onUnmounted(() => {
+  document.removeEventListener('selectionchange',selection)
+  window.removeEventListener('pagehide',storePosition)
+  window.CSS?.highlights?.delete('law-mark')
+  clearTimeout(saveTimer);clearTimeout(feedbackTimer)
   window.removeEventListener('resize',measure)
   window.removeEventListener('keydown',escape)
   document.title = tabTitle
@@ -131,6 +262,9 @@ onUnmounted(() => {
   <div class="reader-tools">
     <div class="reader-actions">
       <button class="return" ref="toolbar" @click="emit('close')"><ArrowLeft/>返回</button>
+      <button class="save-item" :aria-pressed="isSaved" :aria-label="isSaved?'取消收藏':'收藏'" :title="isSaved?'取消收藏':'收藏'" @click="bookmark(entry)"><Bookmark/><span class="wide">{{isSaved?'已收藏':'收藏'}}</span></button>
+      <button aria-label="阅读笔记" title="阅读笔记" :aria-pressed="memoOpen" @click="memoOpen=!memoOpen"><NotebookPen/><span class="wide">笔记</span></button>
+      <button aria-label="复制当前链接" title="复制当前链接" @click="copyLink"><Link2/></button>
       <ThemeSwitch compact/>
       <div class="font-size" aria-label="正文字号">
         <button aria-label="缩小字号" :disabled="size<=16" @click="resize(-2)"><Minus/></button>
@@ -141,7 +275,15 @@ onUnmounted(() => {
     </div>
     <div class="read-progress" :style="{transform:'scaleX('+progress+')'}"></div>
   </div>
-  <div ref="scroller" class="read-scroll" @scroll.passive="measure">
+  <section v-if="memoOpen" class="memo-panel" aria-label="我的笔记">
+    <div class="row"><strong>我的笔记</strong><small>{{memoError?'保存失败，请检查浏览器空间':'仅保存在此浏览器'}}</small><button @click="memoOpen=false" aria-label="收起笔记"><X/></button></div>
+    <textarea rows="3" aria-label="笔记内容" placeholder="记录想法，自动保存…" :value="memo" @input="noteText"></textarea>
+    <small v-if="!marks.length">选中阅读版正文可添加划线。</small>
+    <div class="mark-row" v-for="(m,i) in marks" :key="i"><button @click="locateMark(m)">{{m.quote}}</button><button aria-label="删除划线" @click="removeMark(i)"><X/></button></div>
+  </section>
+  <button class="mark-action" v-if="picked" @pointerdown.prevent @click="addMark"><Highlighter/>划线</button>
+  <div class="reader-feedback" role="status" v-if="feedback">{{feedback}}</div>
+  <div ref="scroller" class="read-scroll" @scroll.passive="onScroll">
     <div class="read-layout" :class="{'no-cases':!cases.length}">
       <article class="paper" :key="current + '-' + original">
         <div class="kicker">

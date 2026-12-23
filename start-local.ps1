@@ -67,6 +67,7 @@ GRANT ALL PRIVILEGES ON law.* TO 'law'@'localhost';
     Confirm-Listener 33792 "$bin\mysqld.exe"
     $env:LISTEN='127.0.0.1:5173'
     $env:REPRINT_WORKER='1'
+    $env:LAW_PUBLIC_ACCESS='1'
     $env:MYSQL_ADDR='127.0.0.1:33792'
     $env:MYSQL_PASSWORD=$dbKey
     $env:ADMIN_PASSWORD=$adminKey
@@ -86,4 +87,4 @@ if ($page.Content -notmatch 'id="app"' -or $page.Content -notmatch 'start.cmd') 
 $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("admin:$adminKey"))
 Invoke-RestMethod -Uri "${site}api/overview" -Method Post -Headers @{Authorization="Basic $auth"} -ContentType application/json -Body '{}' | Out-Null
 Write-Host "Ready: $site"
-if (!$NoBrowser) { Start-Process "${site}#login=$adminKey" }
+if (!$NoBrowser) { Start-Process $site }

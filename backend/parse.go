@@ -228,13 +228,13 @@ func extract(a *Article) {
 				attr = v
 			}
 		}
-		c := Case{sourceText: part, Title: title, Docket: first(docket.FindString(part), data["案号"]), Court: first(data["审理法院"], data["法院"], court.FindString(part)), Cause: data["案由"], Category: data["案件类型"], Decided: data["裁判日期"], Facts: first(data["基本案情"], data["基本情况"], data["案情简介"]), Focus: data["争议焦点"], Reasoning: data["裁判理由"], Outcome: first(data["裁判结果"], data["处理结果"]), Holding: first(data["裁判要旨"], data["裁判观点"]), Origin: first(data["案例来源"], data["原始出处"]), Attribute: attr, Laws: citations(part)}
+		c := Case{sourceText: part, Title: title, Docket: first(docket.FindString(part), data["案号"]), Court: first(data["审理法院"], data["法院"], inferredCourt(part)), Cause: data["案由"], Category: data["案件类型"], Decided: data["裁判日期"], Facts: first(data["基本案情"], data["基本情况"], data["案情简介"]), Focus: data["争议焦点"], Reasoning: data["裁判理由"], Outcome: first(data["裁判结果"], data["处理结果"]), Holding: first(data["裁判要旨"], data["裁判观点"]), Origin: first(data["案例来源"], data["原始出处"]), Attribute: attr, Laws: citations(part)}
 		c.Title = first(shortField(c.Title, 512), a.Title)
 		if name, ids := docketRows(data["案号"]); len(ids) > 0 {
 			c.Docket = ids[0]
 			c.Court = first(data["审理法院"], data["法院"], name)
 		}
-		c.Court = first(shortField(c.Court, 200), court.FindString(part))
+		c.Court = shortField(c.Court, 200)
 		if grouped {
 			c.Court = shortField(first(data["审理法院"], data["法院"]), 200)
 		}

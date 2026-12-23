@@ -1,10 +1,10 @@
 # 法研 · 个人法律案例知识库
 
-按[第一版设计](docs/superpowers/specs/2026-12-23-law-case-knowledge-base-design.md)实现。单人使用，来源包括最高人民法院公众号、最高人民法院官网和北京日报客户端公开转载，分别记录出处和采集状态。Go API 与采集任务共用一个后端进程，请保持单副本运行。Vue 3 界面通过 Nginx 访问，MySQL 8.4 保存业务数据和原始页面。
+按[第一版设计](docs/superpowers/specs/2026-12-23-law-case-knowledge-base-design.md)实现。来源包括已登记的法律公众号、最高人民法院官网和北京日报客户端公开转载，分别记录出处和采集状态。Go API 与采集任务共用一个后端进程，请保持单副本运行。Vue 3 界面通过 Nginx 访问，MySQL 8.4 保存业务数据和原始页面。
 
 ## Windows 本机使用
 
-双击 `start.cmd` 启动并打开已登录的浏览器标签页。需要 Go、Node.js、默认安装目录下的 MySQL Server 8.0。网站地址为 http://127.0.0.1:5173/ 。登录信息只保留在当前标签页，若新标签页提示登录，请再次双击启动文件。直接打开 HTML 文件无法运行服务。
+双击 `start.cmd` 启动并打开浏览器。需要 Go、Node.js、默认安装目录下的 MySQL Server 8.0。网站地址为 http://127.0.0.1:5173/ 。本机启动器仅监听本机回环地址，免账号登录。直接打开 HTML 文件无法运行服务。
 
 网站和专用数据库仅监听本机，数据库端口 33792。数据和本机密钥保存在 `%LOCALAPPDATA%\LawRules`，请妥善保管。关闭浏览器后服务仍在运行，重启电脑后再双击启动文件即可。运行期间重复双击会重新打开网页。
 
@@ -26,7 +26,7 @@
 
 ## 使用已有 Nginx 的 /law/ 路径
 
-后端设置 `LISTEN=127.0.0.1:5173`，将 `WEB_ROOT` 指向前端构建产物。Nginx 需要 auth_request 模块。在 http 块添加 `limit_req_zone $binary_remote_addr zone=law_rules:2m rate=5r/s;`，在已有 80 端口的 server 块中 include [路径配置](deploy/nginx-law.locations.conf)。用 `nginx -t` 检查配置后执行 `nginx -s reload`。Windows 采集端和浏览器都使用 `http://主机/law/`。HTTP 不加密登录密码、上送密钥和文章内容。
+后端设置 `LISTEN=127.0.0.1:5173`，将 `WEB_ROOT` 指向前端构建产物。当前站点设置 `LAW_PUBLIC_ACCESS=1`，公开读取、修改资料和管理任务。上送接口仍需独立密钥，内部转载工具保留独立认证。在 http 块添加 `limit_req_zone $binary_remote_addr zone=law_rules:2m rate=5r/s;`，在已有 80 端口的 server 块中 include [路径配置](deploy/nginx-law.locations.conf)。用 `nginx -t` 检查配置后执行 `nginx -s reload`。Windows 采集端和浏览器都使用 `http://主机/law/`。HTTP 不加密上送密钥和文章内容。切换到受保护模式时应恢复入口的认证。
 
 ## Linux 部署
 
@@ -109,3 +109,12 @@ npm run build
 ```
 
 本次开发验证使用独立 MySQL 8.0.44，模拟正常文章和验证响应，覆盖拆分、去重、关联查询、人工修改、任务暂停恢复、限频和清单发现。真实样例返回访问验证页。MySQL 8.4 容器、Nginx TLS 和备份恢复仍需在部署环境验证。原有 spike_wechat 目录保留为早期验证记录。
+## 阅读和采集
+
+资料库按案检索，可按公众号、法院、案由和日期筛选。同一标题、同一发布日且案情前 80 个有效字符相同的跨来源记录折叠展示，原文分别保留。第一次启动构建分案索引，按原提取规则与任务记录校验后修正未人工修改的错误法院名。阅读链接采用 `#read/文章ID/案例ID`。收藏、搜索历史、最近阅读、进度、划线与笔记只保存于当前浏览器。清理站点数据会丢失这些记录。法条按条号反查关联案例，在新标签页打开。
+
+在采集任务页可以查看八个公众号的原文数量，点击账号可筛选。Windows 正式循环运行时，采集端用原有上送密钥向 `/api/collector/wechat/status` 报告队列数量和暂停状态。四分钟内没有心跳则显示暂未连接，服务重启后等下一次报告。
+
+## 服务器定时备份
+
+当前独立 MySQL 实例使用 `deploy/backup-law.sh` 和配套 systemd 服务、定时器。脚本安装到 `/etc/lawrules/`，两个单元文件安装到 `/etc/systemd/system/`。启用 `systemctl enable --now lawrules-backup.timer` 后每天 03:15 备份并检查压缩包，保留近 30 天的 daily 文件。应用升级前的独立备份不参与轮换。备份目录为 `/etc/lawrules/backups/`，没有跨机器复制，也不包含浏览器个人数据。

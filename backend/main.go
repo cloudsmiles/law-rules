@@ -23,6 +23,8 @@ type Request struct {
 	WithCounts  bool
 }
 
+func publicAccess() bool { return os.Getenv("LAW_PUBLIC_ACCESS") == "1" }
+
 func dispatch(action string, r Request) any {
 	switch action {
 	case "overview":
@@ -30,12 +32,16 @@ func dispatch(action string, r Request) any {
 			"receiveOnly":  receiveOnly(),
 			"wechatIngest": len(os.Getenv("WECHAT_UPLOAD_TOKEN")) >= 32,
 			"counts":       rows(db, "SELECT COUNT(*) articles,(SELECT COUNT(*) FROM cases) cases,(SELECT COUNT(*) FROM provisions) laws FROM articles WHERE status='已入库'")[0],
-			"history":      rows(db, "SELECT * FROM history ORDER BY id DESC LIMIT 12"),
+			"publicAccess": publicAccess(),
+			"collector":    recentCollector(),
+			"accounts":     accountOverview(),
 			"sources": rows(db, `SELECT s.id,s.enabled,s.last_ok,s.failure,d.checked,d.due,d.message,d.page_no,
  SUM(j.state='待采集') queued,SUM(j.state='已完成') done,SUM(j.state='人工完成') manual,SUM(j.state='待处理') failed
  FROM sources s JOIN discovery d ON d.source_id=s.id LEFT JOIN articles a ON a.source_id=s.id LEFT JOIN jobs j ON j.article_id=a.id GROUP BY s.id,d.source_id ORDER BY s.id`),
 			"source": rows(db, "SELECT * FROM sources WHERE id=1")[0],
 		}
+	case "library":
+		return findPage(r.Filter)
 	case "search":
 		return search(r.Filter)
 	case "detail":
@@ -92,7 +98,7 @@ func handler(password string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		u, p, ok := r.BasicAuth()
-		if !ok || u != "admin" || subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1 {
+		if (!publicAccess() || r.URL.Path == "/api/saveReprint") && (!ok || u != "admin" || subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Law Library", charset="UTF-8"`)
 			http.Error(w, "请登录", 401)
 			return
@@ -127,11 +133,14 @@ func initDB(dsn string) {
 	db, e = sql.Open("mysql", dsn)
 	check(e)
 	db.SetMaxOpenConns(12)
+	db.SetMaxIdleConns(4)
+	db.SetConnMaxIdleTime(3 * time.Minute)
 	for _, s := range strings.Split(schema, ";") {
 		if strings.TrimSpace(s) != "" {
 			exec(db, s)
 		}
 	}
+	initAccounts()
 }
 func main() {
 	pw := os.Getenv("ADMIN_PASSWORD")
@@ -151,6 +160,7 @@ func main() {
 	cfg.Timeout = 5 * time.Second
 	cfg.ReadTimeout = time.Minute
 	initDB(cfg.FormatDSN())
+	indexMissing()
 	if len(os.Args) == 2 && os.Args[1] == "-backfill-citations" {
 		resplitGroupedCases()
 		backfillCitations()
@@ -164,6 +174,7 @@ func main() {
 	go worker()
 	go maintainStatutes()
 	mux := http.NewServeMux()
+	mux.Handle("/api/collector/wechat/status", wechatIngest(token))
 	mux.Handle("/api/collector/wechat", wechatIngest(token))
 	mux.Handle("/api/", handler(pw))
 	if dir := os.Getenv("WEB_ROOT"); dir != "" {

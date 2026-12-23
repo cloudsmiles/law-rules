@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -124,7 +125,9 @@ func save(tx *sql.Tx, a *Article, manual bool) {
 	exec(tx, "DELETE FROM article_case WHERE article_id=?", a.ID)
 	exec(tx, "DELETE FROM article_law WHERE article_id=?", a.ID)
 	linkLaws(tx, a.ID, 0, a.Laws)
-	for _, c := range a.Cases {
+	indexed := *a
+	indexed.Cases = slices.Clone(a.Cases)
+	for i, c := range a.Cases {
 		c.Docket = strings.NewReplacer("(", "（", ")", "）", " ", "").Replace(c.Docket)
 		args := []any{first(c.Title, a.Title), c.Docket, c.Court, c.Cause, c.Category, c.Decided, c.Facts, c.Focus, c.Reasoning, c.Outcome, c.Holding, c.Attribute, c.Origin, c.Verified}
 		const set = "title=?,docket=?,court=?,cause=?,category=?,decided=?,facts=?,focus=?,reasoning=?,outcome=?,holding=?,attribute=?,origin=?,verified=?"
@@ -144,6 +147,7 @@ func save(tx *sql.Tx, a *Article, manual bool) {
 			require(n == 1, "关联案例已修改，请重新打开")
 			exec(tx, "DELETE FROM case_law WHERE case_id=?", c.ID)
 		}
+		indexed.Cases[i].ID = c.ID
 		exec(tx, "INSERT IGNORE INTO article_case VALUES(?,?)", a.ID, c.ID)
 		if matched {
 			linkLaws(tx, a.ID, 0, c.Laws)
@@ -151,6 +155,7 @@ func save(tx *sql.Tx, a *Article, manual bool) {
 			linkLaws(tx, a.ID, c.ID, c.Laws)
 		}
 	}
+	indexArticle(tx, &indexed, false)
 	exec(tx, "DELETE cl FROM case_law cl LEFT JOIN article_case ac ON ac.case_id=cl.case_id WHERE ac.article_id IS NULL")
 	exec(tx, "DELETE c FROM cases c LEFT JOIN article_case ac ON ac.case_id=c.id WHERE ac.article_id IS NULL")
 }
@@ -177,17 +182,25 @@ func detail(id int) Article {
 			a.Cases = append(a.Cases, c)
 		}
 		check(r.Err())
-		for i, c := range a.Cases {
-			a.Cases[i].Laws = laws(tx, "case_law l ON l.law_id=p.id WHERE case_id=?", c.ID)
+		if len(a.Cases) > 0 {
+			grouped := map[int][]string{}
+			for _, row := range rows(tx, `SELECT ac.case_id,CONCAT('《',p.law,'》',p.num) citation FROM article_case ac JOIN case_law cl ON cl.case_id=ac.case_id JOIN provisions p ON p.id=cl.law_id WHERE ac.article_id=? ORDER BY ac.case_id,p.id`, a.ID) {
+				cid, e := strconv.Atoi(row["case_id"])
+				check(e)
+				grouped[cid] = append(grouped[cid], row["citation"])
+			}
+			for i, c := range a.Cases {
+				a.Cases[i].Laws = grouped[c.ID]
+			}
 		}
 	})
 	return a
 }
 
 type Filter struct {
-	Query, Court, Cause, Since string
-	Page                       int
-	Record, Pending            bool
+	Query, Court, Cause, Since, Sort, Account string
+	Page                                      int
+	Record, Pending                           bool
 }
 
 func like(s string) string {
@@ -216,9 +229,10 @@ func docketScope(q string) (string, []any) {
 	}
 	return clause, args
 }
-func search(f Filter) any {
+func search(f Filter) any { return findPage(f).Items }
+func findPage(f Filter) libraryPage {
 	q := strings.TrimSpace(f.Query)
-	if f.Record && q+f.Court+f.Cause+f.Since != "" {
+	if !publicAccess() && f.Record && q+f.Court+f.Cause+f.Since != "" {
 		exec(db, "INSERT INTO history(query,court,cause,since_date) VALUES(?,?,?,?)", q, f.Court, f.Cause, f.Since)
 	}
 	// 完整法条检索优先限定到本案。只有全篇都没有分案关联时才回退到文章关联。
@@ -234,24 +248,17 @@ func search(f Filter) any {
 		require(len(refs) <= 50, "一次最多检索 50 个条号")
 		for _, ref := range refs {
 			exact += ` AND EXISTS(SELECT 1 FROM provisions p JOIN article_law al ON al.law_id=p.id
-          WHERE al.article_id=a.id AND p.law=? AND p.num=? AND (
+          WHERE al.article_id=a.id AND p.law IN (?,?) AND p.num=? AND (
             EXISTS(SELECT 1 FROM case_law cl WHERE cl.case_id=c.id AND cl.law_id=p.id)
             OR NOT EXISTS(SELECT 1 FROM article_case ac2 JOIN case_law cl2 ON cl2.case_id=ac2.case_id WHERE ac2.article_id=a.id AND cl2.law_id=p.id)))`
 			match := law.FindStringSubmatch(ref)
-			args = append(args, match[1], match[2])
+			args = append(args, match[1], func() string {
+				if strings.HasPrefix(match[1], "中华人民共和国") {
+					return strings.TrimPrefix(match[1], "中华人民共和国")
+				}
+				return "中华人民共和国" + match[1]
+			}(), match[2])
 		}
 	}
-	params := []any{like(q), like(q), like(q), q, q, like(f.Court), like(f.Cause), f.Since, f.Pending}
-	params = append(params, args...)
-	params = append(params, exact != "", max(0, f.Page)*20)
-	return rows(db, `SELECT a.id,a.source_id,a.title article,a.url,a.published,a.reviewed,a.kind,a.author,a.fetched,
- c.title,c.docket,c.court,c.cause,c.verified,c.id case_id,
- LEFT(COALESCE(NULLIF(c.holding,''),NULLIF(c.focus,''),NULLIF(c.facts,''),a.cleaned),200) summary,
- (CASE WHEN CONCAT_WS(' ',a.title,c.title,c.docket,c.facts,c.focus,c.holding,c.court,c.cause) LIKE ? ESCAPE '!' THEN 5
- WHEN EXISTS(SELECT 1 FROM provisions p JOIN article_law al ON al.law_id=p.id WHERE al.article_id=a.id AND CONCAT('《',law,'》',num) LIKE ? ESCAPE '!') THEN 4
- WHEN CONCAT_WS(' ',a.cleaned,c.reasoning,c.outcome,c.origin) LIKE ? ESCAPE '!' THEN 2 ELSE 0 END) score,
- COALESCE(MATCH(c.title,c.facts,c.focus,c.reasoning,c.holding) AGAINST(?),0) + MATCH(a.title,a.cleaned) AGAINST(?) relevance
- FROM articles a LEFT JOIN article_case ac ON ac.article_id=a.id LEFT JOIN cases c ON c.id=ac.case_id
- WHERE a.status='已入库' AND COALESCE(c.court,'') LIKE ? ESCAPE '!' AND COALESCE(c.cause,'') LIKE ? ESCAPE '!'
- AND a.published>=? AND (?=0 OR a.reviewed=0) `+scope+exact+` HAVING score>0 OR ?=1 ORDER BY score DESC,relevance DESC,a.id DESC,c.id LIMIT 21 OFFSET ?`, params...)
+	return queryLibrary(f, q, scope+exact, args, exact != "")
 }

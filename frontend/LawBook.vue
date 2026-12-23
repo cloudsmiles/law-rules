@@ -2,6 +2,7 @@
 import {ref,computed,nextTick,onMounted,onUnmounted} from 'vue'
 import {ArrowUpRight,ChevronLeft,ChevronRight,Search,BookOpen,List,MapPin,X,Download} from 'lucide-vue-next'
 import {toNo,lookupNumbers,buildOutline} from './statutes.js'
+import {readBook,readHash} from './personal.js'
 import ThemeSwitch from './ThemeSwitch.vue'
 
 const props=defineProps({target:Object,api:Function})
@@ -68,7 +69,20 @@ function saveText(){
  file.remove()
  setTimeout(()=>window.URL.revokeObjectURL(file.href),30000)
 }
+const linked=ref(null),loadingLinks=ref(false),linkError=ref('')
+let linkSeq=0
+async function reverseLookup(page=0){
+ const seq=++linkSeq
+ loadingLinks.value=true;linkError.value=''
+ try{
+  const query='《'+book.value.Name+'》'+current.value.No
+  const data=await props.api('library',{Filter:{Query:query,Page:page}})
+  if(seq===linkSeq)linked.value=data
+ }catch(e){if(seq===linkSeq)linkError.value=e.message}
+ finally{if(seq===linkSeq)loadingLinks.value=false}
+}
 function jump(i){
+ linkSeq++;linked.value=null;loadingLinks.value=false;linkError.value=''
  pos.value=i
  menu.value=false
  query.value=''
@@ -83,7 +97,7 @@ onMounted(async()=>{
  try{size.value=Number(localStorage.getItem('law-font'))||18}catch{}
  dialog.value.showModal()
  try{
-   book.value=await props.api('statute',{Label:props.target.name})
+   book.value=await readBook(props.api,props.target.name)
    if(props.target.no){
      pos.value=clauses.value.findIndex(c=>isNo(c,toNo(props.target.no)||props.target.no))
      if(pos.value<0)error.value='这个版本中未匹配到对应条号，请核对引用版本。'
@@ -151,6 +165,15 @@ onUnmounted(()=>dialog.value?.close())
      <h3>{{current.No}}</h3>
      <p v-for="(p,i) in current.Body.split('\n')" :key="i">{{p}}</p>
      <small>所示为本地收录版本。适用时请核对案件发生时间及相关修订。</small>
+     <div v-if="current.No.startsWith('第')" class="related-cases">
+      <button v-if="!linked" @click="reverseLookup()" :disabled="loadingLinks"><Search/>{{loadingLinks?'检索中…':'查找引用本条的案例'}}</button>
+      <small v-if="linkError">{{linkError}}</small>
+      <template v-if="linked">
+       <h4>{{linked.Total?'引用本条的资料 · '+linked.Total:'本库暂无引用本条的资料'}}</h4>
+       <a v-for="r in linked.Items.slice(0,20)" :key="r.id+'-'+r.case_id" :href="readHash(r.id,r.case_id)" target="_blank" rel="noopener">{{r.title||r.article}}<ArrowUpRight/></a>
+       <div class="row" v-if="linked.Total>20"><button :disabled="!linked.Page||loadingLinks" @click="reverseLookup(linked.Page-1)">上一页</button><button :disabled="linked.Items.length<=20||loadingLinks" @click="reverseLookup(linked.Page+1)">下一页</button></div>
+      </template>
+     </div>
     </template>
     <template v-else>
       <h3>{{target.no}}</h3>
