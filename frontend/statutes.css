@@ -100,3 +100,9 @@ html:has(.law-book[open]){overflow:hidden}
  .clause-index .toc-article{gap:9px}
  .toc-tools{font-size:12px}
 }
+.law-gaps{padding:12px 16px;border:1px solid var(--line);border-radius:12px;margin:12px 0 20px}
+.law-gaps summary{cursor:pointer;font-weight:600}
+.law-gaps>div{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line);font-size:14px}
+.law-gaps small{display:inline-block;font-weight:400}
+.law-gaps button{flex-shrink:0}
+.coverage-ok{display:block;margin:6px 0 14px}

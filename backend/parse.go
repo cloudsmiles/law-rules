@@ -15,6 +15,7 @@ import (
 const account = "最高人民法院"
 
 type Article struct {
+	LawNames                                               map[string]string `json:",omitempty"`
 	ID, Revision                                           int
 	URL, Title, Author, Published, Original, Cleaned, Kind string
 	Images, Links, Laws                                    []string
@@ -100,10 +101,12 @@ func parse(raw, final string) (a Article, reason string) {
 }
 
 var promo = regexp.MustCompile(`^(欢迎|点击|长按|请)?(扫码关注(我们|本公众号)?|关注公众号|添加微信领取资料|课程推广|获取更多课程)[！!。 ]*$`)
-var split = regexp.MustCompile(`(?m)^[ \t　]*(?:案例|典型案例|指导案例|案例编号)[ \t　]*[一二三四五六七八九十百零〇0-9]+(?:号)?(?:[：:、. 　]|$)`)
+var split = regexp.MustCompile(`(?m)^[ \t　]*(?:案例|典型案例|指导案例|案例编号|改革案例第|案事例)[ \t　]*[一二三四五六七八九十百零〇0-9]+(?:号)?(?:[：:、. 　]|$)`)
 
 // 带括号的小标题可能在各组中重新编号，仅接受紧接案情栏的正文标题，忽略目录。
 var subcase = regexp.MustCompile(`(?m)^[（(][一二三四五六七八九十百0-9]+[）)][^\n]{2,200}案(?:例)?\n【?(?:基本情况|基本案情|案情简介)(?:】|：|:|$)`)
+var markedCase = regexp.MustCompile(`(?m)^(?:【案例[一二三四五六七八九十百零0-9]+】|案例[一二三四五六七八九十百零0-9]+（入库编号[：:][^）\n]+）)`)
+var numberedCase = regexp.MustCompile(`(?m)^[一二三四五六七八九十百]+、[^\n]{2,180}案(?:——[^\n]{1,150})?\n(?:（一）案件基本情况|【基本案情】|一、基本案情|基本案情|【基本情况】)`)
 var groupEnding = regexp.MustCompile(`\n[一二三四五六七八九十]+、[^\n]{1,70}典型案\s*例\s*$`)
 var docket = regexp.MustCompile(`[（(]\d{4}[）)][\p{Han}\dA-Za-z]{1,32}号`)
 var docketHeading = regexp.MustCompile(`(?m)^【[\s　 ]*案[\s　 ]*号[\s　 ]*】[：:]?[ 　\t]*$`)
@@ -188,6 +191,17 @@ func extract(a *Article) {
 			grouped = true
 		}
 	}
+	if matches := markedCase.FindAllStringIndex(a.Cleaned, -1); len(matches) > 1 && (len(starts) == 0 || len(matches) == len(starts) && matches[0][0] > starts[len(starts)-1][0]) {
+		starts = matches
+	}
+	if len(starts) == 0 || strings.Contains(a.Cleaned, "目录") {
+		if matches := numberedCase.FindAllStringIndex(a.Cleaned, -1); len(matches) > 1 && (len(starts) == 0 || len(matches) == len(starts) && matches[0][0] > starts[len(starts)-1][0]) {
+			starts = matches
+			for _, m := range starts {
+				m[1] = m[0] + 1
+			}
+		}
+	}
 	if len(starts) == 0 {
 		if !docket.MatchString(a.Cleaned) && !fields.MatchString(a.Cleaned) && !strings.Contains(a.Title, "案例") {
 			return
@@ -228,11 +242,19 @@ func extract(a *Article) {
 				attr = v
 			}
 		}
-		c := Case{sourceText: part, Title: title, Docket: first(docket.FindString(part), data["案号"]), Court: first(data["审理法院"], data["法院"], inferredCourt(part)), Cause: data["案由"], Category: data["案件类型"], Decided: data["裁判日期"], Facts: first(data["基本案情"], data["基本情况"], data["案情简介"]), Focus: data["争议焦点"], Reasoning: data["裁判理由"], Outcome: first(data["裁判结果"], data["处理结果"]), Holding: first(data["裁判要旨"], data["裁判观点"]), Origin: first(data["案例来源"], data["原始出处"]), Attribute: attr, Laws: citations(part)}
+		c := Case{sourceText: part, Title: title, Docket: first(docket.FindString(part), data["案号"]), Court: first(data["审理法院"], data["法院"], inferredCourt(first(data["裁判结果"], data["处理结果"], data["裁判理由"])), inferredCourt(part)), Cause: data["案由"], Category: data["案件类型"], Decided: data["裁判日期"], Facts: first(data["基本案情"], data["基本情况"], data["案情简介"]), Focus: data["争议焦点"], Reasoning: data["裁判理由"], Outcome: first(data["裁判结果"], data["处理结果"]), Holding: first(data["裁判要旨"], data["裁判观点"]), Origin: first(data["案例来源"], data["原始出处"]), Attribute: attr, Laws: citations(part)}
 		c.Title = first(shortField(c.Title, 512), a.Title)
 		if name, ids := docketRows(data["案号"]); len(ids) > 0 {
 			c.Docket = ids[0]
 			c.Court = first(data["审理法院"], data["法院"], name)
+		}
+		if c.Court != "" && data["法院"] == "" && data["审理法院"] == "" {
+			if full := priorInferredCourt(part); full != "" && strings.HasSuffix(full, c.Court) && !strings.Contains(c.Court, "自由贸易") {
+				c.Court = full
+			}
+			if full := inferredCourt(part); strings.HasSuffix(full, c.Court) {
+				c.Court = full
+			}
 		}
 		c.Court = shortField(c.Court, 200)
 		if grouped {

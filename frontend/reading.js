@@ -1,9 +1,11 @@
 const numeral = '[一二三四五六七八九十百零〇0-9]+'
-const marker = new RegExp('^((?:典型案例|指导案例|案例编号|案例)\\s*'+numeral+'号?)(?:[\\s：:、.·]+(.*)|$)')
+const marker = new RegExp('^((?:典型案例|指导案例|案例编号|改革案例第|案事例|案例)\\s*'+numeral+'号?)(?:[\\s：:、.·]+(.*)|$)')
+const extendedCase = /^(?:【案例[一二三四五六七八九十百零0-9]+】|案例[一二三四五六七八九十百零0-9]+（入库编号[：:][^）]+）)/
 const subcase = /^[（(][一二三四五六七八九十百0-9]+[）)].{2,200}案例?$/
 const groupHeading = /^[一二三四五六七八九十]+、.{1,70}典型案例$/
-const isCase = s => marker.test(s) || subcase.test(s)
-const heading = /^(?:[一二三四五六七八九十百0-9]+[、.．]\s*)?(?:【[^】]{2,18}】|基本案情|基本情况|案情简介|案情摘要|争议焦点|裁判结果|裁判理由|审理情况|裁判要旨|裁判观点|裁判解析|裁判摘要|裁判规则|审判结果|处理结果|诉讼过程|典型意义|典型价值|案例意义|案例评析|法官说法|相关法条|法律依据|相关规定|目\s*录)[：:]?$/
+const numberedCase=/^[一二三四五六七八九十百]+、.{2,180}案(?:——.{1,150})?$/
+const isCase = s => marker.test(s) || extendedCase.test(s) || subcase.test(s) || numberedCase.test(s)
+const heading = /^(?:[一二三四五六七八九十百0-9]+[、.．]\s*)?(?:【[^】]{2,18}】|基本案情|（一）案件基本情况|基本情况|案情简介|案情摘要|争议焦点|裁判结果|裁判理由|审理情况|裁判要旨|裁判观点|裁判解析|裁判摘要|裁判规则|审判结果|处理结果|诉讼过程|典型意义|典型价值|案例意义|案例评析|法官说法|相关法条|法律依据|相关规定|目\s*录)[：:]?$/
 const normalize = s => s.replace(/[\s·：:、.]/g, '')
 export const linesOf = text => (text || '').split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean)
 
@@ -30,8 +32,9 @@ export function webLinks(text) {
 }
 
 export function caseTitle(title) {
+  if(extendedCase.test(title))return title.replace(extendedCase,"").trim()||title
   const match = title.match(marker)
-  return match?.[2] || title
+  return match?.[2] || (numberedCase.test(title)?title.replace(/^[一二三四五六七八九十百]+、/,''):title)
 }
 
 // 只在标题下补充正文和署名中没有的短字段。保留独立的来源链接。

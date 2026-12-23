@@ -75,3 +75,22 @@ CREATE TABLE IF NOT EXISTS wechat_publications (
  FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE,
  FOREIGN KEY(account) REFERENCES wechat_accounts(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS library_build (
+ article_id BIGINT PRIMARY KEY, edition INT NOT NULL,
+ FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS reading_citations (
+ article_id BIGINT NOT NULL, case_id BIGINT NOT NULL,
+ law VARCHAR(200) NOT NULL, num VARCHAR(50) NOT NULL, label VARCHAR(120) NOT NULL,
+ PRIMARY KEY(article_id,case_id,law,num,label), INDEX(law,num), INDEX(label,num),
+ FOREIGN KEY(article_id,case_id) REFERENCES reading_index(article_id,case_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS reading_search (
+ article_id BIGINT NOT NULL, case_id BIGINT NOT NULL, seq_no INT NOT NULL, content MEDIUMTEXT NOT NULL, FULLTEXT(content) WITH PARSER ngram,
+ PRIMARY KEY(article_id,case_id), FOREIGN KEY(article_id,case_id) REFERENCES reading_index(article_id,case_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS personal_vaults (
+ public_id BINARY(32) PRIMARY KEY, version INT UNSIGNED NOT NULL,
+ envelope MEDIUMBLOB NOT NULL, signature BINARY(64) NOT NULL,
+ updated DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

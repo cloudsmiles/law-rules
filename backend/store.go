@@ -173,7 +173,7 @@ func detail(id int) Article {
 		check(tx.QueryRow("SELECT id,revision,url,title,author,published,COALESCE(original,''),COALESCE(cleaned,''),COALESCE(kind,''),reviewed,COALESCE(images,'[]') FROM articles WHERE id=?", id).Scan(&a.ID, &a.Revision, &a.URL, &a.Title, &a.Author, &a.Published, &a.Original, &a.Cleaned, &a.Kind, &a.Reviewed, &images))
 		check(json.Unmarshal([]byte(images), &a.Images))
 		a.Laws = laws(tx, "article_law l ON l.law_id=p.id WHERE article_id=?", id)
-		r, e := tx.Query("SELECT id,revision,title,docket,court,cause,category,decided,facts,focus,reasoning,outcome,holding,attribute,origin,verified,ai FROM cases JOIN article_case ON case_id=id WHERE article_id=? ORDER BY id", id)
+		r, e := tx.Query("SELECT id,revision,title,docket,court,cause,category,decided,facts,focus,reasoning,outcome,holding,attribute,origin,verified,ai FROM cases JOIN article_case ac ON ac.case_id=id LEFT JOIN reading_search rp ON rp.article_id=ac.article_id AND rp.case_id=id WHERE ac.article_id=? ORDER BY rp.seq_no,id", id)
 		check(e)
 		defer r.Close()
 		for r.Next() {
@@ -194,6 +194,7 @@ func detail(id int) Article {
 			}
 		}
 	})
+	a.LawNames = readingNames(a)
 	return a
 }
 
@@ -247,17 +248,9 @@ func findPage(f Filter) libraryPage {
 		refs := citations(q)
 		require(len(refs) <= 50, "一次最多检索 50 个条号")
 		for _, ref := range refs {
-			exact += ` AND EXISTS(SELECT 1 FROM provisions p JOIN article_law al ON al.law_id=p.id
-          WHERE al.article_id=a.id AND p.law IN (?,?) AND p.num=? AND (
-            EXISTS(SELECT 1 FROM case_law cl WHERE cl.case_id=c.id AND cl.law_id=p.id)
-            OR NOT EXISTS(SELECT 1 FROM article_case ac2 JOIN case_law cl2 ON cl2.case_id=ac2.case_id WHERE ac2.article_id=a.id AND cl2.law_id=p.id)))`
+			exact += ` AND EXISTS(SELECT 1 FROM reading_citations x WHERE x.article_id=i.article_id AND x.case_id=i.case_id AND (x.law=? OR x.label=?) AND x.num=?)`
 			match := law.FindStringSubmatch(ref)
-			args = append(args, match[1], func() string {
-				if strings.HasPrefix(match[1], "中华人民共和国") {
-					return strings.TrimPrefix(match[1], "中华人民共和国")
-				}
-				return "中华人民共和国" + match[1]
-			}(), match[2])
+			args = append(args, standardName(match[1]), match[1], standardNumber(match[2]))
 		}
 	}
 	return queryLibrary(f, q, scope+exact, args, exact != "")

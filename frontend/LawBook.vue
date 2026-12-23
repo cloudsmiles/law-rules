@@ -49,7 +49,10 @@ const matches=computed(()=>{
    return [{i,label:!numbers.length&&hit===-1?outline.value[i].label:c.Body.slice(Math.max(0,hit-10),Math.max(hit,0)+50)}]
  })
 })
-function isNo(c,no){return c.No===no || c.No===no.replace(/^第(.+)条$/,'$1、')}
+function canonicalNo(no){
+ return toNo(no.replace(/[、.．]$/,''))||no
+}
+function isNo(c,no){return canonicalNo(c.No)===canonicalNo(no)}
 const related=computed(()=>(props.target.related||[]).map(ref=>({
   ...ref,position:clauses.value.findIndex(c=>isNo(c,toNo(ref.no)||ref.no))
 })))
@@ -75,7 +78,7 @@ async function reverseLookup(page=0){
  const seq=++linkSeq
  loadingLinks.value=true;linkError.value=''
  try{
-  const query='《'+book.value.Name+'》'+current.value.No
+  const query='《'+book.value.Name+'》'+canonicalNo(current.value.No)
   const data=await props.api('library',{Filter:{Query:query,Page:page}})
   if(seq===linkSeq)linked.value=data
  }catch(e){if(seq===linkSeq)linkError.value=e.message}
@@ -165,7 +168,7 @@ onUnmounted(()=>dialog.value?.close())
      <h3>{{current.No}}</h3>
      <p v-for="(p,i) in current.Body.split('\n')" :key="i">{{p}}</p>
      <small>所示为本地收录版本。适用时请核对案件发生时间及相关修订。</small>
-     <div v-if="current.No.startsWith('第')" class="related-cases">
+     <div class="related-cases">
       <button v-if="!linked" @click="reverseLookup()" :disabled="loadingLinks"><Search/>{{loadingLinks?'检索中…':'查找引用本条的案例'}}</button>
       <small v-if="linkError">{{linkError}}</small>
       <template v-if="linked">

@@ -1,0 +1,56 @@
+#!/bin/bash
+# 在独立的临时 MySQL 实例中验证最近一次备份。只允许本机 socket。
+set -euo pipefail
+umask 077
+test "$(id -u)" = 0
+base=/www/server/mysql
+bin="$base/bin"
+backup=${1:-$(find /etc/lawrules/backups/ -name 'daily-*.sql.gz' -type f | sort | tail -1)}
+test -s "$backup"
+gzip -t "$backup"
+dir=$(mktemp -d /var/tmp/law-restore.XXXXXXXX)
+chown lawdb:lawrules "$dir"
+socket="$dir/mysql.sock"
+args=(--no-defaults --socket="$socket" --protocol=socket -uroot)
+cleanup(){
+  if test -S "$socket"; then
+    "$bin/mysqladmin" "${args[@]}" shutdown || return 1
+  fi
+  if [[ $dir =~ ^/var/tmp/law-restore\.[[:alnum:]]{8}$ && ! -s $dir/pid ]]; then
+    rm -rf -- "$dir"
+  fi
+}
+trap cleanup EXIT
+opts=(--no-defaults --basedir="$base" --user=lawdb --datadir="$dir/data" --socket="$socket" --pid-file="$dir/pid"
+  --log-error="$dir/mysql.log" --tmpdir="$dir" --skip-networking --skip-name-resolve --secure-file-priv=NULL
+  --local-infile=0 --symbolic-links=0 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+  --max-connections=12 --innodb-buffer-pool-size=48M --performance-schema=OFF --key-buffer-size=2M
+  --table-open-cache=128 --max-allowed-packet=32M --innodb-flush-log-at-trx-commit=2)
+"$bin/mysqld" "${opts[@]}" --initialize-insecure
+"$bin/mysqld" "${opts[@]}" --daemonize
+sql(){ "$bin/mysql" "${args[@]}" --default-character-set=utf8mb4 --batch -N "$@"; }
+test "$(sql -e 'SELECT @@socket')" = "$socket"
+sql -e 'CREATE DATABASE law CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+gzip -dc "$backup" | sql law
+"$bin/mysqlcheck" "${args[@]}" --silent --check law
+echo "Restore OK $(basename "$backup")"
+counts(){
+ sql law -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='law'; SELECT COUNT(*) FROM articles WHERE status='已入库'; SELECT COUNT(*) FROM cases; SELECT COUNT(*) FROM statute_cache;"
+}
+counts
+orphans=$(sql law -e 'SELECT COUNT(*) FROM article_case ac LEFT JOIN articles a ON a.id=ac.article_id LEFT JOIN cases c ON c.id=ac.case_id WHERE a.id IS NULL OR c.id IS NULL')
+test "$orphans" = 0
+if [[ $# -ge 2 ]];then
+  # 可选的版本演练。只使用临时实例的随机账号，不读取生产密码，也不启动采集。
+  api=$(realpath "$2")
+  export MYSQL_SOCKET="$socket" MYSQL_PASSWORD=$(openssl rand -hex 20) ADMIN_PASSWORD=$(openssl rand -hex 20)
+  unset WECHAT_RECEIVE_ONLY WECHAT_UPLOAD_TOKEN MYSQL_ADDR
+  sql <<SQL
+CREATE USER 'law'@'localhost' IDENTIFIED BY '$MYSQL_PASSWORD';
+GRANT ALL ON law.* TO 'law'@'localhost';
+SQL
+  runuser -u lawdb -- "$api" -repair-library
+  if [[ $# -ge 3 ]]; then runuser -u lawdb -- "$api" -import-statutes "$3" >/dev/null; fi
+  runuser -u lawdb -- "$api" -check-library
+  counts
+fi

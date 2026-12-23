@@ -1,14 +1,18 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount, onUnmounted, nextTick, watch } from 'vue'
 import {shelf,bookmark,remember,readHash} from './personal.js'
-import { Bookmark, NotebookPen, Link2, Highlighter, ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, BookOpen, List, PencilLine, X, Minus, Plus, FileText } from 'lucide-vue-next'
+import {connected,track,notePrefix,syncError} from './sync.js'
+import {noteDiff} from './sync-state.js'
+import TextHit from './Highlight.vue'
+import {citationMatcher} from './find.js'
+import { ChevronUp, ChevronDown, Search, Bookmark, NotebookPen, Link2, Highlighter, ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, BookOpen, List, PencilLine, X, Minus, Plus, FileText } from 'lucide-vue-next'
 import { caseMetadata, caseSections, caseTitle, formatLines, linesOf, webLinks } from './reading.js'
 import LinkedText from './LinkedText.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
 import { linkCitations, splitLaw, sameContent, resolveName } from './statutes.js'
 import './reader.css'
 
-const props = defineProps({ article: Object, caseId: Number, editing: Boolean })
+const props = defineProps({ article: Object, caseId: Number, keyword:String, editing: Boolean })
 const emit = defineEmits(['close', 'edit','statute'])
 const cases = computed(() => props.article.Cases || [])
 const current = ref(props.caseId)
@@ -53,7 +57,7 @@ const metadata=computed(()=>caseMetadata(selected.value,props.article,blocks.val
 function showLaw(label){
   const law=splitLaw(label)
   if(!law)return
-  law.name=resolveName(law.name,props.article.Cleaned)
+  law.name=props.article.LawNames?.[law.name]||resolveName(law.name,props.article.Cleaned)
   const related=(references.value.groups.get(label)||[label]).map(value=>({
     no:splitLaw(value).no, hits:references.value.hits.get(value)||[]
   }))
@@ -72,8 +76,34 @@ const opener = document.activeElement
 
 const entry=computed(()=>({id:props.article.ID,cid:selected.value?.ID||0,hash:readHash(props.article.ID,selected.value?.ID),title:title.value,article:props.article.Title}))
 const isSaved=computed(()=>shelf.value.saved.some(item=>item.hash===entry.value.hash))
+const finding=ref(!!props.keyword),needle=ref(props.keyword||''),input=ref(null)
+const activeWord=computed(()=>finding.value?needle.value.trim():'')
+const matchesRef=computed(()=>citationMatcher(activeWord.value,props.article.Cleaned,props.article.LawNames))
+const hitCount=ref(0),hitIndex=ref(0)
+let hits=[]
+function locateHit(delta=0){
+ if(!hits.length)return
+ hits[hitIndex.value]?.removeAttribute('aria-current')
+ hitIndex.value=(hitIndex.value+delta+hits.length)%hits.length
+ const el=hits[hitIndex.value]
+ el.setAttribute('aria-current','true')
+ el.scrollIntoView({block:'center',inline:'nearest'})
+}
+function findAll(){
+ hits[hitIndex.value]?.removeAttribute('aria-current')
+ hits=activeWord.value?[...scroller.value.querySelectorAll('.paper mark')]:[]
+ hitCount.value=hits.length;hitIndex.value=0
+ locateHit()
+ paint()
+ measure()
+}
+function toggleFind(){
+ finding.value=!finding.value
+ if(finding.value)nextTick(()=>{input.value?.focus();input.value?.select()})
+}
+watch([finding,needle],findAll,{flush:'post'})
 const memoOpen=ref(false),memo=ref(''),marks=ref([]),picked=ref(null),memoError=ref(false)
-const noteKey=()=> 'law-notes:'+location.pathname+entry.value.hash
+const noteKey=()=> notePrefix+entry.value.hash
 const blocksInView=()=>[...scroller.value?.querySelectorAll('.prose > *')||[]]
 let saveTimer,restoring=false,feedbackTimer
 const feedback=ref('')
@@ -85,8 +115,10 @@ function message(text){
 function persistNotes(){
  try{
   const key=noteKey()
+  const previous=JSON.parse(localStorage.getItem(key)||'{}')
   if(memo.value||marks.value.length)localStorage.setItem(key,JSON.stringify({note:memo.value,marks:marks.value}))
   else localStorage.removeItem(key)
+  track(noteDiff(entry.value.hash,previous,{note:memo.value,marks:marks.value}))
   memoError.value=false
  }catch{memoError.value=true}
 }
@@ -161,22 +193,29 @@ function onScroll(){
  measure()
  if(!restoring&&!original.value){clearTimeout(saveTimer);saveTimer=setTimeout(storePosition,400)}
 }
-function restore(){
- restoring=true
- clearTimeout(saveTimer)
- picked.value=null;memoOpen.value=false
+function refreshNotes(){
  let data
  try{data=JSON.parse(localStorage.getItem(noteKey()))}catch{}
  memo.value=data?.note||''
  marks.value=Array.isArray(data?.marks)?data.marks:[]
+ nextTick(paint)
+}
+function storageNotes(event){
+ if(!event.key||event.key===noteKey())refreshNotes()
+}
+function restore(){
+ restoring=true
+ clearTimeout(saveTimer)
+ picked.value=null;memoOpen.value=false
+ refreshNotes()
  const previous=shelf.value.recent.find(item=>item.hash===entry.value.hash)
  history.replaceState(history.state,'',entry.value.hash)
  const el=scroller.value
  el.scrollTop=!original.value&&previous?previous.progress*Math.max(0,el.scrollHeight-el.clientHeight):0
  measure()
  restoring=false
+ findAll()
  storePosition()
- paint()
 }
 async function copyLink(){
  try{
@@ -227,6 +266,7 @@ function choose(id = 0, raw = false) {
 }
 function escape(event) {
   if (event.key !== 'Escape' || props.editing || sheet.value?.open || document.querySelector('.law-book[open]')) return
+  if(finding.value){toggleFind();return}
   emit('close')
 }
 function showMenu() {
@@ -239,6 +279,8 @@ onMounted(() => {
   restore()
   document.addEventListener('selectionchange',selection)
   window.addEventListener('pagehide',storePosition)
+  window.addEventListener('law-reload',refreshNotes)
+  window.addEventListener('storage',storageNotes)
   revealChapter()
   measure()
   toolbar.value.focus({preventScroll:true})
@@ -248,6 +290,8 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('selectionchange',selection)
   window.removeEventListener('pagehide',storePosition)
+  window.removeEventListener('law-reload',refreshNotes)
+  window.removeEventListener('storage',storageNotes)
   window.CSS?.highlights?.delete('law-mark')
   clearTimeout(saveTimer);clearTimeout(feedbackTimer)
   window.removeEventListener('resize',measure)
@@ -262,6 +306,7 @@ onUnmounted(() => {
   <div class="reader-tools">
     <div class="reader-actions">
       <button class="return" ref="toolbar" @click="emit('close')"><ArrowLeft/>返回</button>
+      <button aria-label="文内查找" title="文内查找" :aria-pressed="finding" @click="toggleFind"><Search/></button>
       <button class="save-item" :aria-pressed="isSaved" :aria-label="isSaved?'取消收藏':'收藏'" :title="isSaved?'取消收藏':'收藏'" @click="bookmark(entry)"><Bookmark/><span class="wide">{{isSaved?'已收藏':'收藏'}}</span></button>
       <button aria-label="阅读笔记" title="阅读笔记" :aria-pressed="memoOpen" @click="memoOpen=!memoOpen"><NotebookPen/><span class="wide">笔记</span></button>
       <button aria-label="复制当前链接" title="复制当前链接" @click="copyLink"><Link2/></button>
@@ -271,12 +316,19 @@ onUnmounted(() => {
         <span aria-live="polite">{{size}}<span class="unit">号</span></span>
         <button aria-label="放大字号" :disabled="size>=24" @click="resize(2)"><Plus/></button>
       </div>
-      <button aria-label="编辑" @click="emit('edit',selected?.ID)"><PencilLine/>编辑</button>
+      <button aria-label="编辑" @click="emit('edit',selected?.ID)"><PencilLine/><span class="edit-label">编辑</span></button>
     </div>
     <div class="read-progress" :style="{transform:'scaleX('+progress+')'}"></div>
   </div>
+  <div v-if="finding" class="reader-find" role="search" aria-label="文内查找">
+    <input type="search" ref="input" placeholder="查找正文或案号" aria-label="文内关键词" maxlength="500" v-model="needle" @keydown.enter.prevent="locateHit($event.shiftKey?-1:1)"/>
+    <small role="status">{{hitCount?(hitIndex+1)+' / '+hitCount:activeWord?'本页无匹配':''}}</small>
+    <button aria-label="上一处" title="上一处" @click="locateHit(-1)" :disabled="!hitCount"><ChevronUp/></button>
+    <button aria-label="下一处" title="下一处" @click="locateHit(1)" :disabled="!hitCount"><ChevronDown/></button>
+    <button aria-label="关闭查找" @click="toggleFind"><X/></button>
+  </div>
   <section v-if="memoOpen" class="memo-panel" aria-label="我的笔记">
-    <div class="row"><strong>我的笔记</strong><small>{{memoError?'保存失败，请检查浏览器空间':'仅保存在此浏览器'}}</small><button @click="memoOpen=false" aria-label="收起笔记"><X/></button></div>
+    <div class="row"><strong>我的笔记</strong><small>{{memoError?'保存失败，请检查浏览器空间':connected?(syncError?'同步待重试':'已开启加密同步'):'仅保存在此浏览器'}}</small><button @click="memoOpen=false" aria-label="收起笔记"><X/></button></div>
     <textarea rows="3" aria-label="笔记内容" placeholder="记录想法，自动保存…" :value="memo" @input="noteText"></textarea>
     <small v-if="!marks.length">选中阅读版正文可添加划线。</small>
     <div class="mark-row" v-for="(m,i) in marks" :key="i"><button @click="locateMark(m)">{{m.quote}}</button><button aria-label="删除划线" @click="removeMark(i)"><X/></button></div>
@@ -291,8 +343,8 @@ onUnmounted(() => {
           <span v-if="article.Published">{{article.Published.slice(0,10)}}</span>
           <span>{{words.toLocaleString()}} 字</span>
         </div>
-        <h1 ref="headline" id="reading-title" tabindex="-1">{{titleParts[0]}}</h1>
-        <div v-if="titleParts[1]" class="case-name">{{titleParts[1]}}</div>
+        <h1 ref="headline" id="reading-title" tabindex="-1"><TextHit :text="titleParts[0]" :query="activeWord"/></h1>
+        <div v-if="titleParts[1]" class="case-name"><TextHit :text="titleParts[1]" :query="activeWord"/></div>
         <div class="byline">
           <span>{{article.Author || source}}</span>
           <a v-if="article.URL" :href="article.URL" target="_blank" rel="noreferrer" :aria-label="isReprintURL?'查看北京日报转载页':'查看原文 · '+source">{{isReprintURL?'转载页':reprint?'微信原文':'来源网页'}}<ArrowUpRight/></a>
@@ -300,10 +352,10 @@ onUnmounted(() => {
         </div>
         <dl v-if="metadata.length" class="case-meta">
           <div v-for="field in metadata" :key="field.label">
-            <dt>{{field.label}}</dt><dd><LinkedText :text="field.value"/></dd>
+            <dt>{{field.label}}</dt><dd><LinkedText :text="field.value" :query="activeWord"/></dd>
           </div>
         </dl>
-        <button v-if="selected" class="collection" @click="choose()"><BookOpen/><span>{{article.Title}}</span><ChevronRight/></button>
+        <button v-if="selected" class="collection" @click="choose()"><BookOpen/><span><TextHit :text="article.Title" :query="activeWord"/></span><ChevronRight/></button>
         <template v-else-if="showVersions">
           <div class="switch-text">
             <button :aria-pressed="!original" @click="choose()">阅读版</button>
@@ -317,12 +369,12 @@ onUnmounted(() => {
           <template v-for="(b,i) in references.lines" :key="i">
           <div v-if="b.type==='docket'" class="docket-row">
             <span class="docket-stage">{{b.stage}}</span>
-            <div><div class="docket-court">{{b.court}}</div><span class="docket-number">{{b.number}}</span></div>
+            <div><div class="docket-court"><TextHit :text="b.court" :query="activeWord"/></div><span class="docket-number"><TextHit :text="b.number" :query="activeWord"/></span></div>
           </div>
           <component v-else :is="b.type==='section'?'h2':b.type==='case'?'h3':'p'">
             <template v-for="(part,j) in b.parts" :key="j">
-              <button v-if="part.label" class="law-link" :id="part.anchor" :aria-label="part.label" :title="part.label" @click="showLaw(part.label)">{{part.text}}</button>
-              <LinkedText v-else :text="part.text"/>
+              <button v-if="part.label" class="law-link" :id="part.anchor" :aria-label="part.label" :title="part.label" @click="showLaw(part.label)"><mark v-if="matchesRef(part.label)">{{part.text}}</mark><TextHit v-else :text="part.text" :query="activeWord"/></button>
+              <LinkedText v-else :text="part.text" :query="activeWord"/>
             </template>
           </component>
           </template>

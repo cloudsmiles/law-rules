@@ -1,6 +1,6 @@
 import {ref} from 'vue'
 
-const key='law-library-v1:'+location.pathname
+import {track,shelfKey as key} from './sync.js'
 function load(){
   try {
     const value=JSON.parse(localStorage.getItem(key))
@@ -10,7 +10,8 @@ function load(){
 }
 export const shelf=ref(load())
 export const storageError=ref(false)
-window.addEventListener('storage',e=>{if(e.key===key)shelf.value=load()})
+window.addEventListener('storage',e=>{if(e.key===key||!e.key)shelf.value=load()})
+window.addEventListener('law-reload',()=>{shelf.value=load()})
 function persist(){
   try{localStorage.setItem(key,JSON.stringify(shelf.value));storageError.value=false}
   catch{storageError.value=true}
@@ -22,14 +23,18 @@ export function bookmark(item){
   if(i<0) list.unshift(item)
   else list.splice(i,1)
   persist()
+  track({['saved:'+item.hash]:i<0?item:null})
 }
 export function remember(item,progress){
   const list=shelf.value.recent
   const i=list.findIndex(x=>x.hash===item.hash)
   if(i>=0)list.splice(i,1)
   list.unshift({...item,progress:Math.max(0,Math.min(1,progress))})
-  list.splice(50)
+  const evicted=list.splice(50)
   persist()
+  const changes={['recent:'+item.hash]:list[0]}
+  for(const other of evicted)changes['recent:'+other.hash]=null
+  track(changes)
 }
 export function recordSearch(q){
   const entry={query:q.Query||'',court:q.Court||'',since_date:q.Since||'',cause:q.Cause||'',account:q.Account||''}
@@ -40,6 +45,7 @@ export function recordSearch(q){
   persist()
 }
 export function clearHistory(kind){
+  if(kind==='recent')track(Object.fromEntries(shelf.value.recent.map(item=>['recent:'+item.hash,null])))
   if(kind==='recent'||kind==='history'){shelf.value[kind]=[];persist()}
 }
 

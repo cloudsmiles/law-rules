@@ -1,4 +1,6 @@
 <script setup>
+import SyncPanel from './SyncPanel.vue'
+import {connected,startSync,stopSync} from './sync.js'
 import Highlight from './Highlight.vue'
 import {shelf,storageError,readHash,bookmark,clearHistory,recordSearch,invalidateBooks} from './personal.js'
 import Reader from './Reader.vue'
@@ -21,6 +23,7 @@ const dialog=ref(''), urls=ref(''), draft=ref({}), error=ref(''), busy=ref(false
 const fields={Title:'案例标题',Docket:'案号',Court:'审理法院',Cause:'案由',Category:'案件类型',Decided:'裁判日期',Attribute:'案例属性',Origin:'案例原始出处'}
 const paragraphs={Facts:'基本案情',Focus:'争议焦点',Reasoning:'裁判理由',Outcome:'裁判结果',Holding:'裁判要旨'}
 const reading=ref(null), editingCase=ref(0)
+const coverage=ref(null)
 const catalogue=ref([]), lawQuery=ref(''), lawTarget=ref(null)
 const visibleBooks=computed(()=>catalogue.value.filter(c=>c.Name.replace(/[、\s]/g,'').includes(lawQuery.value.replace(/[《》、\s]/g,''))))
 const nextCheck=computed(()=>catalogue.value.map(b=>b.Due).filter(Boolean).sort()[0]?.slice(0,10))
@@ -39,6 +42,10 @@ let timer,toast
 const section=ref('all'),sort=ref(''),total=ref(0),applied=ref({})
 const personal=computed(()=>section.value==='saved'?shelf.value.saved:shelf.value.recent)
 const hasFilters=computed(()=>Object.values(applied.value).some(Boolean))
+async function expandSources(r){
+ if(r.copiesList){r.copiesList=null;return}
+ await run(async()=>{r.copiesList=await api('sources',{ID:+r.id,CaseID:+r.case_id})})
+}
 const accounts=computed(()=>info.value.accounts||[])
 const libraryTop=ref(null)
 function sourceName(r){
@@ -51,14 +58,14 @@ function fromLink(){
  const m=location.hash.match(/^#read\/(\d+)\/(\d+)$/)
  return m?[Number(m[1]),Number(m[2])]:null
 }
-async function loadReader(id,caseId,push){
+async function loadReader(id,caseId,push,keyword=''){
  const article=await api('detail',{ID:+id})
  const cid=Number(caseId)||0
  if(cid && !article.Cases?.some(c=>c.ID===cid))throw Error('这个案例已变更，请重新检索')
  if(push) history.pushState({lawReader:true},'',readHash(id,cid))
- reading.value={article,caseId:cid}
+ reading.value={article,caseId:cid,keyword}
 }
-function read(id,caseId){run(()=>loadReader(id,caseId,true))}
+function read(id,caseId,keyword){run(()=>loadReader(id,caseId,true,keyword))}
 function leaveReader(){
  if(history.state?.lawReader && history.length>1)history.back()
  else {reading.value=null;history.replaceState(null,'',location.pathname+location.search)}
@@ -108,7 +115,7 @@ async function loadResults(q,p,record=false){
 let jobVersion=0
 async function refresh(){
  const other=view.value==='jobs'?loadJobs(jobState.value,jobSource.value,jobPage.value):
- view.value==='codes'?api('catalogue').then(data=>{catalogue.value=data;invalidateBooks(data)}):
+ view.value==='codes'?Promise.all([api('catalogue').then(data=>{catalogue.value=data;invalidateBooks(data)}),api('coverage').then(data=>{coverage.value=data})]):
  loadResults(applied.value,page.value)
  await Promise.all([api('overview').then(v=>{info.value=v}),other])
 }
@@ -191,13 +198,14 @@ async function poll(){
  }catch{notify('任务状态更新失败，将自动重试')}finally{polling=false}
 }
 onMounted(()=>{
+ startSync()
  window.addEventListener('popstate',popReader)
  document.addEventListener('visibilitychange',poll)
  const link=fromLink()
  run(()=>Promise.all([refresh(),link?loadReader(...link,false):null]))
  timer=setInterval(poll,30000)
 })
-onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.removeEventListener('visibilitychange',poll);clearInterval(timer);clearTimeout(toast)})
+onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);document.removeEventListener('visibilitychange',poll);clearInterval(timer);clearTimeout(toast)})
 </script>
 <template>
 <div :inert="!!reading || !!dialog">
@@ -206,7 +214,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.remov
  <nav><button :class="{active:view==='library'}" @click="change('library')"><Library/>资料库</button>
  <button :class="{active:view==='codes'}" @click="change('codes')"><BookOpen/>法规库</button>
  <button :class="{active:view==='jobs'}" @click="change('jobs')"><Inbox/>采集任务</button></nav>
- <div class="bar-tools"><ThemeSwitch/><button class="primary" @click="dialog='import';error=''"><Plus/>导入文章</button></div>
+ <div class="bar-tools"><SyncPanel/><ThemeSwitch/><button class="primary" @click="dialog='import';error=''"><Plus/>导入文章</button></div>
 </div></header>
 
 <main v-if="view==='library'">
@@ -235,7 +243,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.remov
  </div>
  <small v-if="storageError" role="alert">浏览器存储不可用，收藏和进度只能临时保留。</small>
  <template v-if="section!=='all'">
-  <div class="row"><small>仅保存在当前浏览器</small><button v-if="section==='recent'&&personal.length" @click="clearHistory('recent')">清空阅读记录</button></div>
+  <div class="row"><small>{{connected?'已开启跨设备同步':'仅保存在当前浏览器'}}</small><button v-if="section==='recent'&&personal.length" @click="clearHistory('recent')">清空阅读记录</button></div>
   <article v-for="r in personal" :key="r.hash">
    <div class="row"><span class="tag">{{r.cid?'案例':'文章'}}</span><small v-if="section==='recent'">已读 {{Math.round(r.progress*100)}}%</small>
    <button v-else @click="bookmark(r)" aria-label="取消收藏"><BookmarkCheck/>已收藏</button></div>
@@ -250,11 +258,16 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.remov
  <button @click="query={};sort='';search(false)">清除条件</button></div>
  <article v-for="r in results.slice(0,20)" :key="r.id+'-'+r.case_id">
  <div class="row"><span class="tag">{{r.case_id?'案例':r.kind}}</span><small><Highlight :text="r.docket||r.published" :query="applied.Query"/></small></div>
- <h3><button class="result-title" @click="read(r.id,r.case_id)"><span><Highlight :text="r.title||r.article" :query="applied.Query"/></span> <ChevronRight/></button></h3>
+ <h3><button class="result-title" @click="read(r.id,r.case_id,applied.Query)"><span><Highlight :text="r.title||r.article" :query="applied.Query"/></span> <ChevronRight/></button></h3>
  <p class="snippet"><Highlight :text="r.summary" :query="applied.Query"/></p>
  <div class="result-foot"><small><Highlight :text="[sourceName(r),r.court,r.cause,r.title&&r.article].filter(Boolean).join(' · ')" :query="applied.Query"/></small>
- <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.alternate?(r.source_id==='2'?'官网原文':'微信原文'):r.source_id==='3'?'转载页':'原文'}}<ArrowUpRight/></a>
- <a v-if="r.alternate" :href="r.alternate" target="_blank" rel="noreferrer">{{r.alternate.includes('mp.weixin.qq.com')?'微信原文':r.alternate.includes('court.gov.cn')?'官网原文':'另一来源'}}<ArrowUpRight/></a></div>
+ <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.source_id==='2'?'官网原文':r.source_id==='3'?'转载页':'原文'}}<ArrowUpRight/></a>
+ <button v-if="+r.copies>1" :aria-expanded="!!r.copiesList" @click="expandSources(r)">{{r.copiesList?'收起来源':'另有 '+(r.copies-1)+' 个来源'}}</button></div>
+ <div v-for="o in r.copiesList" class="result-foot source-copy" :key="o.id">
+  <small>{{sourceName(o)}} · {{o.published?.slice(0,10)}} · {{o.title}}</small>
+  <button @click="read(o.id,o.case_id,applied.Query)">阅读</button>
+  <a v-if="o.url" :href="o.url" target="_blank" rel="noreferrer">原文<ArrowUpRight/></a>
+ </div>
  </article>
  <article v-if="!results.length" class="empty"><BookOpen/><h3>{{busy?'正在检索…':applied.Account?'该公众号暂无匹配的已入库原文':total===0&&hasFilters?'没有符合条件的资料':'资料库还没有文章'}}</h3>
  <button v-if="applied.Account" @click="change('jobs')">查看采集任务</button><button v-else-if="!hasFilters" @click="dialog='import'">导入文章</button></article>
@@ -269,6 +282,14 @@ onUnmounted(()=>{window.removeEventListener('popstate',popReader);document.remov
 <main v-else-if="view==='codes'" class="law-shelf">
  <div class="row"><div><h1>法规库</h1><small>本地收录 {{catalogue.filter(b=>b.Downloaded).length}} 份 · 每周自动检查<span v-if="nextCheck"> · 下次 {{nextCheck}}</span></small></div>
  <input v-model="lawQuery" type="search" aria-label="搜索法规名称" placeholder="输入法律、法规或司法解释名称"></div>
+ <details class="law-gaps" v-if="coverage?.Gaps.length">
+  <summary>引用缺口 · {{coverage.Gaps.length}} 条 <small>共识别 {{coverage.Total}} 条不同引用</small></summary>
+  <div v-for="r in coverage.Gaps" :key="r.Name+r.Number">
+   <span>《{{r.Name}}》{{r.Number}} <small>{{r.Reason}} · {{r.Count}} 篇引用</small></span>
+   <button @click="read(r.Article,r.Case)" :title="r.Title">查看引用原文 <ChevronRight/></button>
+  </div>
+ </details>
+ <small v-else-if="coverage?.Total && !busy" class="coverage-ok">已识别的 {{coverage.Total}} 条不同引用均可定位</small>
  <div class="shelf-grid">
   <article v-for="book in visibleBooks" :key="book.Name">
    <button v-if="book.Downloaded" @click="openBook({name:book.Name})">

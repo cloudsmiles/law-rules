@@ -14,13 +14,13 @@ import (
 )
 
 type Request struct {
-	Article     Article
-	Filter      Filter
-	ID, Page    int
-	URLs, Label string
-	State       string
-	SourceID    int
-	WithCounts  bool
+	Article          Article
+	Filter           Filter
+	ID, Page, CaseID int
+	URLs, Label      string
+	State            string
+	SourceID         int
+	WithCounts       bool
 }
 
 func publicAccess() bool { return os.Getenv("LAW_PUBLIC_ACCESS") == "1" }
@@ -44,10 +44,14 @@ func dispatch(action string, r Request) any {
 		return findPage(r.Filter)
 	case "search":
 		return search(r.Filter)
+	case "sources":
+		return otherSources(r.ID, r.CaseID)
 	case "detail":
 		return detail(r.ID)
 	case "statute":
 		return statute(r.Label)
+	case "coverage":
+		return citationCoverage()
 	case "catalogue":
 		return catalogue()
 	case "extract":
@@ -121,6 +125,10 @@ func handler(password string) http.HandlerFunc {
 				}
 			}
 		}()
+		if r.URL.Path == "/api/personal" {
+			serveSync(w, r)
+			return
+		}
 		var req Request
 		require(json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<20)).Decode(&req) == nil, "请求数据无效或过大")
 		result := dispatch(strings.TrimPrefix(r.URL.Path, "/api/"), req)
@@ -141,6 +149,10 @@ func initDB(dsn string) {
 		}
 	}
 	initAccounts()
+	migrateStatuteCache()
+	var tokenSize int
+	check(db.QueryRow("SELECT @@ngram_token_size").Scan(&tokenSize))
+	useBigrams = tokenSize == 2
 }
 func main() {
 	pw := os.Getenv("ADMIN_PASSWORD")
@@ -160,7 +172,19 @@ func main() {
 	cfg.Timeout = 5 * time.Second
 	cfg.ReadTimeout = time.Minute
 	initDB(cfg.FormatDSN())
+	if len(os.Args) == 2 && os.Args[1] == "-repair-library" {
+		repairCompilations()
+		indexMissing()
+		return
+	}
 	indexMissing()
+	if len(os.Args) == 2 && os.Args[1] == "-check-library" {
+		page := findPage(Filter{})
+		require(page.Total > 0, "没有已入库内容")
+		log.Printf("资料 %d，检索样例 %d，法规 %d", page.Total, findPage(Filter{Query: "倒卖文物"}).Total, len(catalogue()))
+		check(json.NewEncoder(os.Stdout).Encode(citationCoverage()))
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "-backfill-citations" {
 		resplitGroupedCases()
 		backfillCitations()

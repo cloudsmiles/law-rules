@@ -66,7 +66,7 @@ func TestLibraryDB(t *testing.T) {
 	if v := findPage(Filter{Account: "山东高法"}); v.Total != 0 {
 		t.Fatal(v)
 	}
-	for _, q := range []string{"某机电设备公司", "甲案", "《中华人民共和国民法典》第一条"} {
+	for _, q := range []string{"某机电设备公司", "甲案", "《中华人民共和国民法典》第一条", "《民法典》第1条"} {
 		v := findPage(Filter{Query: q})
 		if v.Total != 1 || v.Items[0]["title"] != "案例一：甲案" {
 			t.Fatal(q, v)
@@ -74,15 +74,23 @@ func TestLibraryDB(t *testing.T) {
 	}
 	transaction(func(tx *sql.Tx) {
 		a := p.article()
+		a.Title = "另一来源的合辑标题"
+		a.Published = "2026-08-12"
 		a.URL = "https://www.court.gov.cn/zixun/xiangqing/123.html"
 		a.ID = insert(tx, "INSERT INTO articles(source_id,url,url_hash) VALUES(2,?,?)", a.URL, hash(a.URL))
 		save(tx, &a, false)
 	})
-	for _, q := range []string{"", "测试两案"} {
+	for _, q := range []string{"", "测试两案", "另一来源的合辑标题", "一段只用于测试"} {
 		v := findPage(Filter{Query: q})
-		if v.Total != 2 || v.Items[0]["alternate"] == "" {
+		if v.Total != 2 || v.Items[0]["alternate"] == "" || v.Items[0]["copies"] != "2" {
 			t.Fatal(v)
 		}
+		if q == "" && v.Items[0]["source_id"] != "2" || q == "测试两案" && v.Items[0]["article"] != q {
+			t.Fatal("首页优先官网，标题检索保留匹配的来源", q, v)
+		}
+	}
+	if v := citationCoverage(); v.Total != 1 || len(v.Gaps) != 1 || v.Gaps[0].Reason != "等待下载" || v.Gaps[0].Count != 2 {
+		t.Fatal("缺失条文按法规和条号聚合", v)
 	}
 	exec(db, "DELETE FROM reading_index")
 	indexMissing()
