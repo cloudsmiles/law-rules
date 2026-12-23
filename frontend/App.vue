@@ -1,0 +1,345 @@
+<script setup>
+import Reader from './Reader.vue'
+import LawBook from './LawBook.vue'
+import ThemeSwitch from './ThemeSwitch.vue'
+import './statutes.css'
+import {ref,computed,onMounted,onUnmounted,nextTick} from 'vue'
+import {Scale,Search,Plus,Library,Inbox,Clock3,SlidersHorizontal,X,ArrowUpRight,BookOpen,ChevronRight,RotateCw,FileText,Trash2} from 'lucide-vue-next'
+const view=ref('library'), info=ref({counts:{},source:{}}), results=ref([]), jobs=ref([])
+const filters=ref(false), query=ref({}), page=ref(0), jobPage=ref(0)
+const jobState=ref(''), jobSource=ref(0), jobCounts=ref({}), jobList=ref(null)
+const sourceNames={1:'公众号',2:'官网',3:'公众号转载'}
+const jobStates=['','待采集','采集中','待处理','已完成','人工完成','已暂停']
+const jobTotal=computed(()=>jobCounts.value[jobState.value]||0)
+const jobPages=computed(()=>Math.ceil(jobTotal.value/20))
+const canRemove=j=>['待处理','待采集'].includes(j.state)
+const onWindows=j=>info.value.receiveOnly && j.source_id==='1'
+const isPaused=j=>j.state==='待采集' && (j.enabled==='0'||j.paused==='1')
+const dialog=ref(''), urls=ref(''), draft=ref({}), error=ref(''), busy=ref(false), notice=ref('')
+const fields={Title:'案例标题',Docket:'案号',Court:'审理法院',Cause:'案由',Category:'案件类型',Decided:'裁判日期',Attribute:'案例属性',Origin:'案例原始出处'}
+const paragraphs={Facts:'基本案情',Focus:'争议焦点',Reasoning:'裁判理由',Outcome:'裁判结果',Holding:'裁判要旨'}
+const reading=ref(null), editingCase=ref(0)
+const loginNeeded=ref(false), username=ref('admin'), password=ref('')
+const catalogue=ref([]), lawQuery=ref(''), lawTarget=ref(null)
+const visibleBooks=computed(()=>catalogue.value.filter(c=>c.Name.replace(/[、\s]/g,'').includes(lawQuery.value.replace(/[《》、\s]/g,''))))
+const nextCheck=computed(()=>catalogue.value.map(b=>b.Due).filter(Boolean).sort()[0]?.slice(0,10))
+let afterBook
+function openBook(target){
+ afterBook=undefined
+ history.pushState({lawBook:true},'')
+ lawTarget.value=target
+}
+function closeBook(i){
+ if(Number.isInteger(i))afterBook={index:i}
+ if(history.state?.lawBook)history.back()
+ else popReader()
+}
+let timer,toast
+function read(id,caseId){
+ run(async()=>{
+   const article=await api('detail',{ID:+id})
+   history.pushState({lawReader:true},'')
+   reading.value={article,caseId:Number(caseId)||0}
+ })
+}
+function leaveReader(){
+ if(history.state?.lawReader)history.back()
+ else reading.value=null
+}
+function popReader(){
+ if(lawTarget.value){
+   const target=lawTarget.value
+   lawTarget.value=null
+   if(afterBook){const {index}=afterBook;nextTick(()=>target.locate?.(index))}
+   afterBook=undefined
+   return
+ }
+ if(!reading.value)return
+ if(dialog.value==='edit'){
+   dialog.value=''
+   history.pushState({lawReader:true},'')
+ }else reading.value=null
+}
+function editReading(caseId){
+ editingCase.value=caseId
+ draft.value=JSON.parse(JSON.stringify(reading.value.article))
+ draft.value.Cases??=[]
+ dialog.value='edit'
+ if(caseId)nextTick(()=>document.querySelector('.panel .case-edit[open]')?.scrollIntoView({block:'start'}))
+}
+const local = location.hostname==='127.0.0.1' && location.protocol==='http:'
+if(local && /^#login=[a-f0-9]{32}$/.test(location.hash)){
+ sessionStorage.setItem('law-auth',location.hash.slice(7))
+ history.replaceState(null,'',location.pathname)
+}
+async function api(action,data={}){
+ const headers={'Content-Type':'application/json'}
+ const key=local && sessionStorage.getItem('law-auth')
+ if(key)headers.Authorization='Basic '+btoa('admin:'+key)
+ const res=await fetch('./api/'+action,{method:'POST',headers,body:JSON.stringify(data)})
+ if(local && res.status===401){
+   sessionStorage.removeItem('law-auth')
+   loginNeeded.value=true
+   throw Error(key?'登录信息无效，请重试':'')
+ }
+ if(!res.ok)throw Error(await res.text())
+ return res.json()
+}
+function login(){
+ run(async()=>{
+   if(username.value!=='admin'||!/^[\x20-\x7e]+$/.test(password.value))throw Error('登录信息无效，请重试')
+   sessionStorage.setItem('law-auth',password.value)
+   password.value=''
+   await refresh()
+   loginNeeded.value=false
+ })
+}
+async function run(fn){
+ if(busy.value)return
+ busy.value=true;error.value=''
+ try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}
+}
+function notify(s){notice.value=s;clearTimeout(toast);toast=setTimeout(()=>notice.value='',3500)}
+async function refresh(){
+ info.value=await api('overview')
+ if(view.value==='jobs')await loadJobs(jobState.value,jobSource.value,jobPage.value)
+ else if(view.value==='codes')catalogue.value=await api('catalogue')
+ else results.value=await api('search',{Filter:{...query.value,Page:page.value}})
+}
+async function loadJobs(state,source,page){
+ const data=await api('jobs',{State:state,SourceID:source,Page:page,WithCounts:true})
+ jobs.value=data.Items
+ jobCounts.value=data.Counts
+ jobPage.value=data.Page
+ jobState.value=state
+ jobSource.value=source
+}
+function filterJobs(state,source=jobSource.value,page=0){
+ run(async()=>{
+  await loadJobs(state,source,page)
+  if(page || jobList.value?.getBoundingClientRect().top<0)jobList.value?.scrollIntoView({block:'start'})
+ })
+}
+function removeJob(j){
+ if(!confirm('删除这条采集任务和失败记录？自动采集会跳过该链接，以后仍可手动导入。\n\n'+(j.title||j.url)))return
+ run(async()=>{
+  await api('deleteJob',{ID:Number(j.article_id)})
+  await refresh()
+  notify('任务已删除')
+ })
+}
+function search(record=true,p=0){run(async()=>{
+ page.value=p
+ results.value=await api('search',{Filter:{...query.value,Page:p,Record:record}})
+ info.value=await api('overview')
+})}
+function previous(h){
+ query.value={Query:h.query,Court:h.court,Cause:h.cause,Since:h.since_date}
+ filters.value=!!(h.court||h.cause||h.since_date);search()
+}
+function change(v){if(!busy.value){view.value=v;run(refresh)}}
+function edit(id){
+ editingCase.value=0
+ run(async()=>{
+ draft.value=id?await api('detail',{ID:+id}):{}
+ draft.value.Cases??=[]
+ dialog.value='edit'
+ })
+}
+function extract(){
+ run(async()=>{
+ const a=draft.value
+ if((a.Cases.length||a.Cleaned)&&!confirm('重新提取会覆盖当前阅读版、案例及法条，继续吗？'))return
+ draft.value=await api('extract',{Article:{...a,Cases:[]}})
+ draft.value.Cases??=[]
+ })
+}
+function save(){run(async()=>{
+ await api('save',{Article:draft.value})
+ dialog.value=''
+ if(reading.value)leaveReader()
+ else{view.value='library';query.value={};page.value=0}
+ notify('文章已保存');await refresh()
+})}
+function enqueue(){run(async()=>{
+ const n=await api('enqueue',{URLs:urls.value,Label:urls.value.trim().includes('\n')?'历史批量导入':'链接导入'})
+ notify(n?'已加入 '+n+' 篇文章':'未新增，请检查链接是否重复')
+ urls.value='';dialog.value='';view.value='jobs';jobPage.value=0;jobState.value='';jobSource.value=0;await refresh()
+})}
+function command(action,id){run(async()=>{await api(action,{ID:+id||0});await refresh()})}
+onMounted(()=>{
+ window.addEventListener('popstate',popReader)
+ if(local && !sessionStorage.getItem('law-auth'))loginNeeded.value=true
+ else run(refresh)
+ timer=setInterval(()=>{if(view.value==='jobs'&&!loginNeeded.value&&!reading.value&&!dialog.value&&!error.value)run(refresh)},15000)
+})
+onUnmounted(()=>{window.removeEventListener('popstate',popReader);clearInterval(timer);clearTimeout(toast)})
+</script>
+<template>
+<main v-if="loginNeeded" class="local-login">
+ <form @submit.prevent="login">
+   <div class="row login-brand"><strong><Scale/> 法研</strong><ThemeSwitch/></div>
+   <h1>登录本地知识库</h1>
+   <label>用户名<input required v-model.trim="username" autocomplete="username"></label>
+   <label>密码<input required type="password" v-model="password" autocomplete="current-password"></label>
+   <p v-if="error" role="alert">{{error}}</p>
+   <button class="primary" :disabled="busy">登录</button>
+   <small>也可以双击项目中的 start.cmd 自动登录。</small>
+ </form>
+</main>
+<div v-else :inert="!!reading || !!dialog">
+<header><div class="bar">
+ <strong><Scale/> 法研 <small>案例知识库</small></strong>
+ <nav><button :class="{active:view==='library'}" @click="change('library')"><Library/>资料库</button>
+ <button :class="{active:view==='codes'}" @click="change('codes')"><BookOpen/>法规库</button>
+ <button :class="{active:view==='jobs'}" @click="change('jobs')"><Inbox/>采集任务</button></nav>
+ <div class="bar-tools"><ThemeSwitch/><button class="primary" @click="dialog='import';error=''"><Plus/>导入文章</button></div>
+</div></header>
+
+<main v-if="view==='library'">
+ <section class="hero">
+ <div class="eyebrow">最高人民法院 · 公众号与官网案例</div>
+ <h1>案例与文章检索</h1>
+ <form @submit.prevent="search()">
+ <div class="search"><Search/><input aria-label="搜索" v-model="query.Query" placeholder="输入关键词、案号或法条名称">
+ <button type="button" @click="filters=!filters"><SlidersHorizontal/>筛选</button>
+ <button class="primary">搜索</button></div>
+ <div v-if="filters" class="grid">
+ <label>审理法院<input v-model="query.Court"></label><label>案由<input v-model="query.Cause"></label>
+ <label>发布起始日期<input type="date" v-model="query.Since"></label></div>
+ </form></section>
+ <div class="columns"><section>
+ <div class="row"><h2>{{Object.values(query).some(Boolean)?'检索结果':'最近入库'}}</h2>
+ <button v-if="Object.values(query).some(Boolean)" @click="query={};search(false)">清除条件</button></div>
+ <article v-for="r in results.slice(0,20)" :key="r.id+'-'+r.case_id">
+ <div class="row"><span class="tag">{{r.case_id?'案例':r.kind}}</span><small>{{r.docket||r.published}}</small>
+</div>
+ <h3><button class="result-title" @click="read(r.id,r.case_id)">{{r.title||r.article}} <ChevronRight/></button></h3>
+ <p class="snippet">{{r.summary}}</p><div class="row"><small>{{[r.source_id==='2'?'最高法官网':r.author?.includes('转载')?'最高法微信（转载）':'最高法微信',r.court,r.cause,r.article].filter(Boolean).join(' · ')}}</small>
+ <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.url.startsWith('https://xinwen.bjd.com.cn/')?'转载页':'原文'}}<ArrowUpRight/></a></div>
+ </article>
+ <article v-if="!results.length" class="empty"><BookOpen/><h3>{{busy?'正在检索…':info.counts.articles>0?'没有符合条件的资料':'资料库还没有文章'}}</h3>
+ <button @click="dialog='import'">导入微信文章</button></article>
+ <div class="row"><button v-if="page" @click="search(false,page-1)">上一页</button><button v-if="results.length>20" @click="search(false,page+1)">下一页</button></div>
+ </section>
+ <aside><article><h2>馆藏概览</h2><div class="stats"><div v-for="(name,k) in {articles:'文章',cases:'案例',laws:'法条'}" :key="k"><b>{{info.counts[k]||0}}</b>{{name}}</div></div>
+</article>
+ <article><h2><Clock3/>最近搜索</h2><button class="history" v-for="h in info.history" :key="h.id" @click="previous(h)">{{[h.query,h.court,h.cause,h.since_date].filter(Boolean).join(' · ')}}</button>
+ <small v-if="!info.history?.length">暂无搜索记录</small></article></aside></div>
+</main>
+<main v-else-if="view==='codes'" class="law-shelf">
+ <div class="row"><div><h1>法规库</h1><small>本地收录 {{catalogue.filter(b=>b.Downloaded).length}} 份 · 每周自动检查<span v-if="nextCheck"> · 下次 {{nextCheck}}</span></small></div>
+ <input v-model="lawQuery" type="search" aria-label="搜索法规名称" placeholder="输入法律、法规或司法解释名称"></div>
+ <div class="shelf-grid">
+  <article v-for="book in visibleBooks" :key="book.Name">
+   <button v-if="book.Downloaded" @click="openBook({name:book.Name})">
+    <span class="shelf-cover"><BookOpen/></span>
+    <span><span class="book-name">{{book.Name}}</span><small>{{book.Edition}} · {{book.Total}} 条</small><small v-if="book.Checked" class="book-checked">最近检查 {{book.Checked.slice(0,10)}}</small><small v-if="book.Issue" class="check-issue">{{book.Issue}} · 本地版可读</small></span>
+    <ChevronRight/>
+   </button>
+   <a v-else :href="book.URL" target="_blank" rel="noreferrer">{{book.Name}} · {{book.Issue||'等待下载'}}，查看发布页<ArrowUpRight/></a>
+  </article>
+ </div>
+ <p v-if="!busy && !visibleBooks.length">没有匹配的文献。</p>
+ <p>每周检查已收录版本的发布页。正文变化时保留本地版并提示。收录内容不含附件及对照表。</p>
+</main>
+<main v-else>
+ <div class="row"><h1>采集任务</h1><button @click="run(refresh)"><RotateCw/>刷新</button></div>
+ <details class="source-options">
+ <summary>采集来源与设置 <small v-for="s in info.sources" :key="s.id">{{sourceNames[s.id]}} · {{s.id==='1'&&info.receiveOnly?'接收上送':s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'运行中'}}</small></summary>
+ <article v-for="s in info.sources" :key="s.id">
+ <template v-if="s.id==='1'&&info.receiveOnly">
+ <div class="row"><h2>最高人民法院公众号 · 接收 Windows 上送</h2><span class="tag">仅接收</span></div>
+ <p>采集、断点恢复和失败重试在 Windows 电脑上执行。此服务器只接收并整理公众号原文。</p>
+ <small>已完成 {{s.done||0}} 篇　最近入库 {{s.last_ok||'暂无'}}</small>
+ </template>
+ <template v-else>
+ <div class="row"><h2>{{s.id==='3'?'北京日报 · 最高法公众号转载':s.id==='2'?'最高法官网 · 典型案例':'最高人民法院公众号'}} · {{s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'自动采集'}}</h2>
+ <button @click="command(s.enabled==='1'?'disable':'enable',s.id)">{{s.enabled==='1'?'暂停来源':'恢复来源'}}</button></div>
+ <div class="row"><span>已完成 {{s.done||0}} 篇<span v-if="+s.manual">　人工完成 {{s.manual}} 篇</span>　排队 {{s.queued||0}} 篇　待处理 {{s.failed||0}} 篇</span><span>{{s.message||'等待检查'}}</span></div>
+ <p v-if="s.id==='2'">自动回补近一年发布的案例，之后每 6 小时复查。当前计划检查第 {{s.page_no}} 页。</p>
+ <p v-else-if="s.id==='3'">每小时查看北京日报公开新闻列表，只收录明确署名最高人民法院微信公众号的转载。与微信原文下载分开运行。</p>
+ <p v-else>有订阅地址时每小时查新。微信要求访问验证时暂停，不影响官网采集。</p>
+ <p v-if="s.enabled==='0' && s.failure==='访问验证'" role="alert">微信要求访问验证，正文下载已暂停。恢复来源后，已暂停的批次还需点击“继续批次”。也可以把已验证的网页另存为 HTML 到 feed 文件夹，系统会自动匹配并入库。</p>
+ <small>上次检查 {{s.checked||'暂无'}}　上次自动入库 {{s.last_ok||'暂无'}}　{{s.failure}}　{{s.enabled==='1' && s.due && s.message!=='未配置订阅地址'?'下次检查 '+s.due:''}}</small>
+ <small v-if="s.id==='1'&&info.wechatIngest" class="upload-hint">已启用 Windows 公众号上送，网页下载暂停时仍可接收原文。</small>
+ </template>
+ </article>
+ </details>
+ <section ref="jobList" class="job-list" aria-label="任务列表">
+ <div class="row job-heading">
+   <h2>任务列表 <small>共 {{jobTotal}} 条</small></h2>
+   <select aria-label="筛选采集来源" :value="jobSource" :disabled="busy" @change="filterJobs(jobState,Number($event.target.value))">
+    <option value="0">全部来源</option><option value="1">微信公众号</option><option value="2">最高法官网</option><option value="3">公众号转载</option>
+   </select>
+ </div>
+ <div class="job-filters" role="group" aria-label="按任务状态筛选">
+  <button v-for="state in jobStates" :key="state" :aria-pressed="jobState===state" :disabled="busy" @click="filterJobs(state)">
+   {{state||'全部'}} <span>{{jobCounts[state]||0}}</span>
+  </button>
+ </div>
+ <p v-if="jobState==='已暂停'" class="pause-hint">这里显示因来源或批次暂停而无法继续的待采集任务。</p>
+ <article v-if="!jobs.length" class="empty">{{busy?'正在加载…':jobState||jobSource?'没有符合筛选条件的任务':'暂无采集任务'}}
+ <button v-if="!busy&&(jobState||jobSource)" @click="filterJobs('',0)">清除筛选</button></article>
+ <article v-for="j in jobs" :key="j.article_id" class="job-card">
+ <div class="row job-meta">
+  <span class="tag" :class="{blocked:isPaused(j)||j.state==='待处理'}">{{j.state}}</span>
+  <span>{{sourceNames[j.source_id]}} · {{j.label}} #{{j.batch_id}}</span>
+  <small v-if="isPaused(j)">{{[j.enabled==='0'?'来源':'',j.paused==='1'?'批次':''].filter(Boolean).join('和')}}已暂停</small>
+  <small class="push">{{[j.reason,j.attempts!=='0'?'已尝试 '+j.attempts+' 次':''].filter(Boolean).join(' · ')}}</small>
+ </div>
+ <h3><a :href="j.url" rel="noreferrer" target="_blank">{{j.title||j.url}}<ArrowUpRight/></a></h3>
+ <small v-if="j.final_url&&j.url!==j.final_url">最终地址 {{j.final_url}}</small>
+ <div class="row job-actions">
+ <button v-if="j.state!=='采集中'" @click="j.title?read(j.article_id):edit(j.article_id)">{{j.title?'查看资料':'手动补录'}}</button>
+ <small v-if="onWindows(j)&&canRemove(j)">等待 Windows 上送原文</small>
+ <template v-if="!onWindows(j)">
+ <button v-if="j.state==='待处理'" @click="command('retry',j.article_id)">重试</button>
+ <button v-if="canRemove(j)||j.state==='采集中'" @click="command(j.paused==='1'?'resume':'pause',j.batch_id)">{{j.paused==='1'?'继续':'暂停'}}批次</button>
+ <button v-if="j.state==='待处理'" @click="command('retryBatch',j.batch_id)">重试本批失败项</button>
+ </template>
+ <button v-if="canRemove(j)" class="delete-job" :disabled="busy" @click="removeJob(j)"><Trash2/>删除任务</button>
+ </div>
+ </article>
+ <div v-if="jobPages>1" class="row">
+  <button :disabled="busy||!jobPage" @click="filterJobs(jobState,jobSource,jobPage-1)">上一页</button>
+  <small>第 {{jobPage+1}} / {{jobPages}} 页</small>
+  <button :disabled="busy||jobPage+1>=jobPages" @click="filterJobs(jobState,jobSource,jobPage+1)">下一页</button>
+ </div>
+ </section>
+</main>
+</div>
+<Reader v-if="reading" v-show="!loginNeeded" v-bind="reading" :editing="!!dialog" @statute="openBook" @close="leaveReader" @edit="editReading"/>
+<LawBook v-if="lawTarget" :target="lawTarget" :api="api" @close="closeBook"/>
+<div v-if="!loginNeeded && (error||notice)" role="alert" :class="['toast',{error}]" @click="error=notice=''">{{error||notice}}{{error?' ×':''}}</div>
+<div v-if="dialog" v-show="!loginNeeded" class="shade" @click.self="dialog==='import' && (dialog='')">
+ <section role="dialog" aria-modal="true" :class="['panel',dialog]">
+ <div class="row"><h2>{{dialog==='import'?'导入文章':'编辑文章与案例'}}</h2><button aria-label="关闭" @click="dialog='';error=''"><X/></button></div>
+ <form v-if="dialog==='import'" @submit.prevent="enqueue">
+ <p>{{info.receiveOnly?'此处支持最高法官网案例链接。微信公众号文章请在 Windows 采集端添加。':'支持批量粘贴近一年最高人民法院公众号或官网案例链接，每行一条。'}}</p>
+ <textarea required rows="7" v-model="urls" :placeholder="info.receiveOnly?'https://www.court.gov.cn/zixun/xiangqing/…':'https://mp.weixin.qq.com/s/…'"></textarea>
+ <div class="row"><button type="button" @click="edit()"><FileText/>手动录入</button><button class="primary" :disabled="busy">加入采集队列</button></div>
+ </form>
+ <form v-else @submit.prevent="save">
+ <p>文章来源 · {{draft.URL?.startsWith('https://www.court.gov.cn/')?'最高人民法院官网':draft.Author?.includes('转载')?draft.Author:'最高人民法院公众号'}} <a v-if="draft.URL" :href="draft.URL" target="_blank" rel="noreferrer">{{draft.URL.startsWith('https://xinwen.bjd.com.cn/')?'查看转载页':'查看原文'}} ↗</a></p>
+ <label>文章链接<input v-model="draft.URL" :readonly="!!draft.ID" placeholder="可选"></label>
+ <label>文章标题<input required v-model="draft.Title"></label>
+ <div class="grid"><label>作者<input v-model="draft.Author"></label><label>发布时间<input placeholder="YYYY-MM-DD" v-model="draft.Published"></label><label>文章类型<input v-model="draft.Kind"></label></div>
+ <label>入库原文（首次保存后只读，供核对）<textarea rows="7" :readonly="!!draft.Revision" v-model="draft.Original" placeholder="粘贴正文后点击清洗并提取"></textarea></label>
+ <details v-if="draft.Images?.length"><summary>图片地址（{{draft.Images.length}}）</summary><p v-for="img in draft.Images" :key="img">{{img}}</p></details>
+ <div class="row"><button type="button" @click="extract" :disabled="!draft.Original">清洗并提取</button><button type="button" @click="draft.Cleaned=draft.Original">用入库原文还原阅读版</button></div>
+ <label>阅读版（可修改，用于展示和检索）<textarea required rows="8" v-model="draft.Cleaned"></textarea></label>
+ <label>文章法条（同一法律可用顿号连写，不同法律分行）<textarea :value="draft.Laws?.join('\n')" @input="draft.Laws=$event.target.value.split('\n')" placeholder="《民法典》第十条"></textarea></label>
+ <h2>关联案例 · {{draft.Cases.length}}</h2>
+ <p>同案号自动关联已有记录，修改共享案例会同步影响关联文章。移除仅解除本篇关联。</p>
+ <details class="case-edit" v-for="(c,i) in draft.Cases" :key="c.ID||'new'+i" :open="!c.ID || c.ID===editingCase">
+ <summary>{{i+1}}. {{c.Title||'新增案例'}}</summary>
+ <div class="grid"><label v-for="(name,k) in fields" :key="k">{{name}}<input v-model="c[k]"></label></div>
+ <label v-for="(name,k) in paragraphs" :key="k">{{name}}<textarea v-model="c[k]"></textarea></label>
+ <label>案例法条（同一法律可用顿号连写，不同法律分行）<textarea :value="c.Laws?.join('\n')" @input="c.Laws=$event.target.value.split('\n')"></textarea></label>
+ <div class="row"><button type="button" @click="draft.Cases.splice(i,1)">移除案例</button></div>
+ </details>
+ <button type="button" @click="draft.Cases.push({})"><Plus/>添加案例</button>
+ <div class="row footer"><button :disabled="busy" class="primary">保存资料</button></div>
+ </form></section></div>
+</template>

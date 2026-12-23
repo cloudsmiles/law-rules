@@ -2,3 +2,16 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+
+node_modules/
+dist/
+*.exe
+certs/
+backups/
+feed/*.txt
+feed/*
+!feed/.gitkeep
+windows-collector/.venv/
+windows-collector/*.db*
+windows-collector/*.key
+windows-collector/config.json

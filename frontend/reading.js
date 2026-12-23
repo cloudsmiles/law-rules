@@ -1,0 +1,136 @@
+const numeral = '[一二三四五六七八九十百零〇0-9]+'
+const marker = new RegExp('^((?:典型案例|指导案例|案例编号|案例)\\s*'+numeral+'号?)(?:[\\s：:、.·]+(.*)|$)')
+const subcase = /^[（(][一二三四五六七八九十百0-9]+[）)].{2,200}案例?$/
+const groupHeading = /^[一二三四五六七八九十]+、.{1,70}典型案例$/
+const isCase = s => marker.test(s) || subcase.test(s)
+const heading = /^(?:[一二三四五六七八九十百0-9]+[、.．]\s*)?(?:【[^】]{2,18}】|基本案情|基本情况|案情简介|案情摘要|争议焦点|裁判结果|裁判理由|审理情况|裁判要旨|裁判观点|裁判解析|裁判摘要|裁判规则|审判结果|处理结果|诉讼过程|典型意义|典型价值|案例意义|案例评析|法官说法|相关法条|法律依据|相关规定|目\s*录)[：:]?$/
+const normalize = s => s.replace(/[\s·：:、.]/g, '')
+export const linesOf = text => (text || '').split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean)
+
+// 保留原有文本和标点，只把可解析的网页地址变成链接。
+export function webLinks(text) {
+  const parts = []
+  let start = 0
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"“”‘’《》【】（）。，、；：！？]+/gi)) {
+    let address = match[0].replace(/[.,;:!?'…]+$/u, '')
+    for (const [left,right] of [['(',')'],['[',']']]) {
+      const excess = address.split(right).length - address.split(left).length
+      if (excess > 0 && address.endsWith(right.repeat(excess))) address = address.slice(0,-excess)
+    }
+    try {
+      const url = new URL(address)
+      if (!url.hostname || url.username || url.password) continue
+    } catch { continue }
+    if (match.index > start) parts.push({text:text.slice(start,match.index)})
+    parts.push({text:address,href:address})
+    start = match.index + address.length
+  }
+  if (start < text.length) parts.push({text:text.slice(start)})
+  return parts
+}
+
+export function caseTitle(title) {
+  const match = title.match(marker)
+  return match?.[2] || title
+}
+
+// 只在标题下补充正文和署名中没有的短字段。保留独立的来源链接。
+export function caseMetadata(item, article, blocks, reprint) {
+  if (!item) return []
+  const fields = {Docket:'案号', Court:'审理法院', Cause:'案由', Category:'案件类型', Decided:'裁判日期', Attribute:'案例属性', Origin:'原始出处'}
+  const compact = s => s.replace(/[\s·（）()]/g,'')
+  const visible = compact([item.Title, article.Title, article.Author, ...blocks.map(b=>b.text)].join('\n'))
+  const links = new Set([article.URL,reprint].filter(Boolean))
+  const result = []
+  for (const [key,label] of Object.entries(fields)) {
+    let value = item[key]?.trim()
+    if (!value || value === '待核实') continue
+    // 自动提取可能抓到叙述中提及的其他法院，不将这种推断提升为标题下的审理法院。
+    if (key === 'Court' && item.Revision === 1 && article.Cleaned?.includes(value) &&
+        !linesOf(article.Cleaned).some(line => line.endsWith(value) && /^【?(审理法院|法院)[】 ：:]/.test(line))) continue
+    if (key === 'Origin') {
+      value = webLinks(value).filter(part=>!links.has(part.href)).map(part=>part.text).join('').trim()
+    }
+    if (value && !visible.includes(compact(value))) result.push({label,value})
+  }
+  return result
+}
+
+// 只在各案标题按顺序匹配时切分。由后向前找，避免把文首目录当成正文。
+export function caseSections(text, cases) {
+  const lines = linesOf(text.replace(/(^[一二三四五六七八九十]+、[^\n]{1,70}典型案)\s*\n\s*例\s*$/gm, '$1例'))
+  let end = lines.length
+  const sections = new Map()
+  for (let i = cases.length - 1; i >= 0; i--) {
+    const item = cases[i]
+    const title = normalize(item.Title)
+    if (!title || !isCase(item.Title)) return new Map()
+    let found = false
+    for (let j = end - 1; j >= 0; j--) {
+      if (!isCase(lines[j])) continue
+      let start = j + 1
+      if (normalize(lines[j]) !== title) {
+        if (start >= end || normalize(lines[j] + lines[start]) !== title) continue
+        start++
+      }
+      const body = lines.slice(start, end)
+      if (!body.length || body.every(isCase)) return new Map()
+      sections.set(item.ID, body)
+      end = groupHeading.test(lines[j-1]) ? j-1 : j
+      found = true
+      break
+    }
+    if (!found) return new Map()
+  }
+  return sections
+}
+
+// 只在完整句末给超长段落增加阅读间距，不改写或截断正文。
+export function paragraphsOf(line) {
+  if (line.length <= 240) return [line]
+  const result = []
+  let start = 0
+  let depth = 0
+  for (let i = 0; i < line.length - 48; i++) {
+    const ch = line[i]
+    if ('“‘（《「『('.includes(ch)) depth++
+    if ('”’）》」』)'.includes(ch)) depth = Math.max(0, depth - 1)
+    if (!depth && i - start >= 145 && '。！？'.includes(ch)) {
+      result.push(line.slice(start, i + 1))
+      start = i + 1
+    }
+  }
+  result.push(line.slice(start))
+  return result
+}
+
+export function formatLines(lines, raw = false) {
+  const blocks = []
+  const normalized = lines.join('\n').replace(/^【\s*案\s*号\s*】[：:]?[ \t　]*$/gm, '【案号】')
+  let inDockets = false
+  for (const line of normalized.split('\n')) {
+    if (!line) continue
+    if (raw) {
+      blocks.push({type:'text', text:line})
+      continue
+    }
+    if (inDockets) {
+      const row = line.match(/^(一审|二审|再审|原审|执行|再审审查|一审重审|重审)\s*[：:]\s*(.{1,80}?法院)\s*([（(]\d{4}[）)][\p{Script=Han}\dA-Za-z]{1,32}号)$/u)
+      if (row) {
+        blocks.push({type:'docket',text:line,stage:row[1],court:row[2],number:row[3]})
+        continue
+      }
+    }
+    inDockets = line === '【案号】'
+    if (heading.test(line) || (/^[一二三四五六七八九十]+、/.test(line) && line.length < 28 && !/[。；]/.test(line))) {
+      blocks.push({type: 'section', text: line})
+    } else if (isCase(line) && line.length < 150) {
+      blocks.push({type: 'case', text: line})
+    } else {
+      const inline = line.match(/^(基本案情|争议焦点|裁判理由|裁判结果|裁判要旨|典型意义)[：:]\s*(.+)$/)
+      if (inline) blocks.push({type: 'section', text: inline[1]})
+      for (const text of paragraphsOf(inline?.[2] || line)) blocks.push({type:'text', text})
+    }
+  }
+  return blocks
+}

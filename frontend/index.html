@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f6f4">
+<title>法研 · 案例知识库</title>
+<script>
+  // 在样式和应用加载之前选定背景，避免夜间刷新时闪白。
+  let preference
+  try { preference = localStorage.getItem('law-theme') } catch {}
+  const root = document.documentElement
+  root.dataset.preference = ['dark','light'].includes(preference) ? preference : 'system'
+  root.dataset.theme = root.dataset.preference === 'system'
+    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : root.dataset.preference
+</script>
+<style>html{color-scheme:light;background:#f5f6f4}html[data-theme=dark]{color-scheme:dark;background:#101618}</style>
+</head><body><div id="app">请先双击项目中的 start.cmd，然后访问 <a href="http://127.0.0.1:5173/">本地知识库</a>。</div><script type="module" src="/main.js"></script></body></html>
