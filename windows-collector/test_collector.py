@@ -37,6 +37,16 @@ class FakeClient:
 
 
 class CollectorTest(unittest.TestCase):
+    def test_subpath(self):
+        self.assertEqual(c.origin("https://EXAMPLE.test/law/") + c.API,
+                         "https://example.test/law/api/collector/wechat")
+        self.assertEqual(c.origin("http://EXAMPLE.test/law/") + c.API,
+                         "http://example.test/law/api/collector/wechat")
+        for target in ("http://example.test:8080/law", "https://example.test/law/../admin",
+                       "https://example.test/law?secret=x", "https://example.test/law#token"):
+            with self.assertRaises(ValueError):
+                c.origin(target)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

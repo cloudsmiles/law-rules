@@ -27,10 +27,13 @@ class NoRedirect(HTTPRedirectHandler):
 
 def origin(address):
     u = urlsplit(address.strip().rstrip("/"))
-    if (u.scheme != "https" or not u.hostname or u.username is not None or u.password is not None
-            or u.netloc.endswith(":") or u.port == 0 or u.path or u.query or u.fragment or "\\" in u.netloc or re.search(r"\s", u.netloc)):
-        raise ValueError("请输入单独的 HTTPS 网站地址，不含路径和密钥")
-    return "https://" + u.netloc.lower()
+    allowed = (u.scheme == "https" and u.path in ("", "/law")) or (
+        u.scheme == "http" and u.path == "/law" and u.port in (None, 80))
+    if (not allowed or not u.hostname or u.username is not None or u.password is not None
+            or u.netloc.endswith(":") or u.port == 0 or u.query or u.fragment
+            or "\\" in u.netloc or re.search(r"\s", u.netloc)):
+        raise ValueError("请输入站点地址，HTTP 仅支持 80 端口的 /law/ 入口，不能包含参数和密钥")
+    return u.scheme + "://" + u.netloc.lower() + u.path
 
 
 def canonical(address):
@@ -255,7 +258,9 @@ def settings(local):
 
 def configure():
     import win32crypt
-    target = origin(input("Linux 网站地址（https://域名） ").strip())
+    target = origin(input("Linux 网站地址（例如 http://主机/law/） ").strip())
+    if target.startswith("http://"):
+        print("HTTP 会明文传输上送密钥和文章。")
     token = getpass("专用 WECHAT_UPLOAD_TOKEN（不显示） ").strip()
     if not re.fullmatch(r"[!-~]{32,256}",token):
         raise ValueError("请使用 32 到 256 位的独立随机密钥")

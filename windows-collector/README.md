@@ -8,7 +8,7 @@
 .\run.cmd --status
 ```
 
-需要 Windows、uv 或 Python 3.10 以上。配置时填写 HTTPS 站点地址和独立随机密钥，勿填写 SSH 密码、管理员密码或微信凭据。密钥使用当前 Windows 用户的 DPAPI 加密。无配置时只保存在本机。队列和已处理记录存放于 `%LOCALAPPDATA%\LawRules\wechat`，正文保存在本地 SQLite 中。改用新站点会向新站点补传该队列的文章。控制台按 Ctrl+C 可停止。
+需要 Windows、uv 或 Python 3.10 以上。配置时填写站点地址和独立随机密钥，勿填写 SSH 密码、管理员密码或微信凭据。密钥使用当前 Windows 用户的 DPAPI 加密。无配置时只保存在本机。队列和已处理记录存放于 `%LOCALAPPDATA%\LawRules\wechat`，正文保存在本地 SQLite 中。改用新站点会向新站点补传该队列的文章。控制台按 Ctrl+C 可停止。
 
 ## 选择一个入口
 
@@ -19,6 +19,8 @@
 - `run.cmd --local --loop` 仅用于与本机 start.cmd 启动的知识库联调。运行 `run.cmd --loop` 可持续处理已有队列，不启动窗口扫描。
 
 ## 接收端
+
+复用现有 Nginx 时可填写 `http://主机/law/`，使用 80 端口。实际接收路径为 `/law/api/collector/wechat`。HTTP 会明文传输上送密钥和文章。其他 HTTPS 站点可填写根地址或 `/law/` 地址。微信原文及订阅源仍要求 HTTPS。
 
 在 Linux 服务端设置 `WECHAT_RECEIVE_ONLY=1` 和 `WECHAT_UPLOAD_TOKEN`，可用 `openssl rand -hex 32` 生成密钥。使用 Docker Compose 时写入仓库外的部署环境或受保护的 .env，再重建服务。只接收模式会关闭服务端公众号原文下载和订阅，旧任务可补录或删除。只配置密钥则同时允许服务端拉取。
 

@@ -24,6 +24,10 @@
 - 服务启动时补做已到期的检查，运行期间每小时查询本地计划。每份文献每 7 天检查一次 `backend/statutes.go` 中指定的发布页，网络失败隔天重试。首次下载会校验版本标识、条号顺序、条数、正文和终条。版式调整自动更新，实质内容有变化或结构检查失败时保留原版，在书目卡片显示提示。检查计划保存在 `statute_checks`。新网址发布的修订版需要更新清单和版本信息。收录版本未必是案件当时的适用版本。遇到下载失败，可将对应官方发布页保存为 UTF-8 HTML，使用法规全名作为文件名，如 `中华人民共和国民事诉讼法.html`，在已配置数据库环境变量与 ADMIN_PASSWORD 的 backend 目录执行 `go run . -import-statutes 目录路径`。只采用与清单相符且通过结构检查的页面，导入前需核对来源。数据库备份包含本地法规。
 - 公众号授权转载导入方法见 [转载导入工具](backend/cmd/wechat-reprint/README.md)。转载与微信直采分开显示。
 
+## 使用已有 Nginx 的 /law/ 路径
+
+后端设置 `LISTEN=127.0.0.1:5173`，将 `WEB_ROOT` 指向前端构建产物。Nginx 需要 auth_request 模块。在 http 块添加 `limit_req_zone $binary_remote_addr zone=law_rules:2m rate=5r/s;`，在已有 80 端口的 server 块中 include [路径配置](deploy/nginx-law.locations.conf)。用 `nginx -t` 检查配置后执行 `nginx -s reload`。Windows 采集端和浏览器都使用 `http://主机/law/`。HTTP 不加密登录密码、上送密钥和文章内容。
+
 ## Linux 部署
 
 准备好 Docker Compose v2、已解析到服务器的域名和该域名的 TLS 证书。在仓库根目录运行以下命令。
