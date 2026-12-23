@@ -85,9 +85,10 @@ html:has(.reader),html:has(.shade){overflow:hidden}
 .chapters h2{font-size:16px;margin:0 18px;padding:18px 0 15px;border-bottom:1px solid var(--line)}
 .chapters h2 small{margin-left:auto;font-weight:400}
 .chapter-list{padding:10px;overflow:auto;overscroll-behavior:contain}
-.chapter-list button{display:flex;justify-content:flex-start;align-items:baseline;gap:12px;width:100%;text-align:left;padding:12px;color:var(--secondary);line-height:1.65;font-size:14px;overflow-wrap:anywhere}
+.chapter-list button{display:flex;justify-content:flex-start;align-items:baseline;gap:10px;width:100%;text-align:left;padding:12px;color:var(--secondary);line-height:1.65;font-size:14px}
 .chapter-list button:first-child{align-items:center}
-.chapter-list button span:first-child{color:var(--muted);font:15px Georgia,serif;min-width:18px}
+.chapter-list button span:first-child{flex:0 0 1.4em;white-space:nowrap;font-variant-numeric:lining-nums tabular-nums;color:var(--muted)}
+.chapter-list button span:last-child{flex:1;min-width:0;overflow-wrap:anywhere}
 .chapters button span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .chapter-list button[aria-current=true]{color:var(--green);background:var(--selected);font-weight:600}
 .chapter-list button[aria-current=true] span:first-child{color:inherit}
