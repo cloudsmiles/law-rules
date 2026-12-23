@@ -1,5 +1,6 @@
 <script setup>
 import SyncPanel from './SyncPanel.vue'
+import {api} from './requests.js'
 import {connected,startSync,stopSync} from './sync.js'
 import Highlight from './Highlight.vue'
 import {shelf,storageError,readHash,bookmark,clearHistory,recordSearch,invalidateBooks} from './personal.js'
@@ -27,9 +28,10 @@ const coverage=ref(null)
 const catalogue=ref([]), lawQuery=ref(''), lawTarget=ref(null)
 const visibleBooks=computed(()=>catalogue.value.filter(c=>c.Name.replace(/[、\s]/g,'').includes(lawQuery.value.replace(/[《》、\s]/g,''))))
 const nextCheck=computed(()=>catalogue.value.map(b=>b.Due).filter(Boolean).sort()[0]?.slice(0,10))
-let afterBook
+let afterBook,bookHash
 function openBook(target){
  afterBook=undefined
+ bookHash=location.hash
  history.pushState({lawBook:true},'')
  lawTarget.value=target
 }
@@ -58,17 +60,27 @@ function fromLink(){
  const m=location.hash.match(/^#read\/(\d+)\/(\d+)$/)
  return m?[Number(m[1]),Number(m[2])]:null
 }
+let readerRequest=0
 async function loadReader(id,caseId,push,keyword=''){
+ const ticket=++readerRequest
  const article=await api('detail',{ID:+id})
+ if(ticket!==readerRequest)return
  const requested=Number(caseId)||0
  const cid=article.CaseAliases?.[requested]||requested
  if(cid && !article.Cases?.some(c=>c.ID===cid))throw Error('这个案例已变更，请重新检索')
+ // 同一标签页从另一条独立链接进入，先保存旧案的进度并清理选区。
+ if(reading.value){
+   reading.value=null
+   await nextTick()
+   if(ticket!==readerRequest)return
+ }
  if(push) history.pushState({lawReader:true},'',readHash(id,cid))
  else if(requested!==cid)history.replaceState(history.state,'',readHash(id,cid))
  reading.value={article,caseId:cid,keyword}
 }
 function read(id,caseId,keyword){run(()=>loadReader(id,caseId,true,keyword))}
 function leaveReader(){
+ readerRequest++
  if(history.state?.lawReader && history.length>1)history.back()
  else {reading.value=null;history.replaceState(null,'',location.pathname+location.search)}
 }
@@ -76,9 +88,9 @@ function popReader(){
  if(lawTarget.value){
    const target=lawTarget.value
    lawTarget.value=null
-   if(afterBook){const {index}=afterBook;nextTick(()=>target.locate?.(index))}
+   if(afterBook && bookHash===location.hash){const {index}=afterBook;nextTick(()=>target.locate?.(index))}
    afterBook=undefined
-   return
+   if(bookHash===location.hash)return
  }
  if(dialog.value==='edit'&&reading.value){
    dialog.value=''
@@ -86,8 +98,15 @@ function popReader(){
    return
  }
  const link=fromLink()
- if(link)run(()=>loadReader(...link,false))
- else reading.value=null
+ readerRequest++
+ if(link){
+   const hash=location.hash
+   loadReader(...link,false).catch(e=>{
+     if(hash!==location.hash)return
+     reading.value=null
+     error.value=e.message
+   })
+ }else reading.value=null
 }
 function editReading(caseId){
  editingCase.value=caseId
@@ -95,11 +114,6 @@ function editReading(caseId){
  draft.value.Cases??=[]
  dialog.value='edit'
  if(caseId)nextTick(()=>document.querySelector('.panel .case-edit[open]')?.scrollIntoView({block:'start'}))
-}
-async function api(action,data={}){
- const res=await fetch('./api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(!res.ok)throw Error(res.status===401?'需要重新打开站点':await res.text())
- return res.json()
 }
 async function run(fn){
  if(busy.value)return
