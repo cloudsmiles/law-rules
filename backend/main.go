@@ -47,7 +47,7 @@ func dispatch(action string, r Request) any {
 	case "sources":
 		return otherSources(r.ID, r.CaseID)
 	case "detail":
-		return detail(r.ID)
+		return visibleDetail(r.ID)
 	case "statute":
 		return statute(r.Label)
 	case "coverage":

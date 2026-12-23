@@ -35,11 +35,23 @@ func aliases(text string) map[string]string {
 			out["解释（二）"] = base + "（二）"
 		}
 	}
-	// 已核对的原文引句能够判定旧版条号。不能仅凭发布日期推测适用版本。
-	if strings.Contains(text, "律师担任诉讼代理人或者辩护人的，其辩论或者辩护的权利依法受到保障") && strings.Contains(text, "《中华人民共和国律师法》第三十六条") {
-		out["中华人民共和国律师法"] = "中华人民共和国律师法（2017年修正）"
-	}
 	return out
+}
+
+// 同一篇案例可以同时引用两个版本。只有条号和已核对的引文相符时才指定历史版本。
+func citationName(text string, names map[string]string, m []string) string {
+	name := standardName(first(names[legalBrackets.Replace(m[1])], m[1]))
+	switch name {
+	case "中华人民共和国律师法":
+		if standardNumber(m[2]) == "第三十六条" && strings.Contains(text, "律师担任诉讼代理人或者辩护人的，其辩论或者辩护的权利依法受到保障") {
+			return name + "（2017年修正）"
+		}
+	case "中华人民共和国海商法":
+		if standardNumber(m[2]) == "第一百七十二条" && strings.Contains(text, m[0]+"第二项规定的财产") {
+			return name + "（1992年通过）"
+		}
+	}
+	return name
 }
 
 var titleAliases = map[string]string{
@@ -55,8 +67,13 @@ func standardName(name string) string {
 	if title := titleAliases[name]; title != "" {
 		return title
 	}
+	clean := strings.Join(strings.Fields(name), "")
 	for _, p := range publications {
-		if p.Name == name || p.Name == "中华人民共和国"+name || strings.HasPrefix(name, "关于") && p.Name == "最高人民法院"+name {
+		stored := p.Name
+		if strings.ContainsAny(stored, " 　 \t\n") {
+			stored = strings.Join(strings.Fields(stored), "")
+		}
+		if stored == clean || stored == "中华人民共和国"+clean || strings.HasPrefix(clean, "关于") && stored == "最高人民法院"+clean {
 			return p.Name
 		}
 	}
@@ -79,6 +96,8 @@ func standardNumber(no string) string {
 
 func isPrivateDocument(name string) bool {
 	switch strings.TrimSpace(name) {
+	case "自愿离婚协议书":
+		return true
 	case "协议", "协议书", "合同", "补充协议", "合作协议", "买卖合同", "租赁合同", "房屋租赁合同", "劳动合同", "借款合同", "服务合同", "承诺书", "调解协议", "调解协议书", "公司章程", "章程", "和解协议", "离婚协议", "离婚协议书", "施工合同", "保险合同", "用户协议", "商品房买卖合同", "委托合同", "股权转让协议", "担保合同", "合伙协议", "调解书", "判决书":
 		return true
 	}
@@ -93,9 +112,9 @@ func readingNames(a Article) map[string]string {
 	names := aliases(a.Cleaned)
 	for _, ref := range a.Laws {
 		if m := law.FindStringSubmatch(ref); m != nil {
-			name := standardName(first(names[legalBrackets.Replace(m[1])], m[1]))
+			name := citationName(a.Cleaned, names, m)
 			if name != m[1] {
-				result[m[1]] = name
+				result[m[0]] = name
 			}
 		}
 	}
@@ -111,7 +130,7 @@ func indexCitations(tx *sql.Tx, a *Article) {
 				m := law.FindStringSubmatch(s)
 				full := first(names[legalBrackets.Replace(m[1])], m[1])
 				if !isPrivateDocument(full) {
-					out = append(out, label{standardName(full), standardNumber(m[2]), m[1]})
+					out = append(out, label{citationName(a.Cleaned, names, m), standardNumber(m[2]), m[1]})
 				}
 			}
 		}

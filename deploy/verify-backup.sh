@@ -54,3 +54,13 @@ SQL
   runuser -u lawdb -- "$api" -check-library
   counts
 fi
+if [[ $(sql law -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='law' AND table_name='reading_search'") == 1 ]];then
+  missing=$(sql law -e "SELECT COUNT(*) FROM articles a LEFT JOIN article_case c ON c.article_id=a.id LEFT JOIN reading_search s ON s.article_id=a.id AND s.case_id=COALESCE(c.case_id,0) WHERE a.status='已入库' AND s.article_id IS NULL")
+  test "$missing" = 0
+  sql law -e "SELECT CONCAT('Search rows ',COUNT(*),', unique ',COUNT(DISTINCT fingerprint)) FROM reading_index"
+fi
+if [[ $(sql law -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='law' AND table_name='legacy_case_links'") == 1 ]];then
+  bad=$(sql law -e "SELECT COUNT(*) FROM legacy_case_links l LEFT JOIN article_case a ON a.article_id=l.article_id AND a.case_id=l.case_id WHERE a.case_id IS NULL")
+  test "$bad" = 0
+  echo 'Legacy links OK'
+fi

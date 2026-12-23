@@ -31,8 +31,10 @@ func priorInferredCourt(part string) string {
 }
 
 // 保留案号、数额、小数点和裁判结论，按整段内容比较，标题和日期可不同。
-var creditLine = regexp.MustCompile(`^(?:来源|原载|编辑|责任编辑|审核|供稿|转自)(?:[：:\s].{0,100}|$)`)
+var creditLine = regexp.MustCompile(`^(?:(?:来源|原载|编辑|责任编辑|值班编辑|审核|供稿|转自)(?:[：:\s].{0,100}|$)|点击图片查看全部案例$|精彩推荐$)`)
 var firstFacts = regexp.MustCompile(`(?m)^(?:[一1][、.．] *)?【?(?:基本案情|基本情况|案情简介|案件基本情况)(?:】|[：:]|$)`)
+var numberedHeading = regexp.MustCompile(`(?m)^[一二三四五六七八九十0-9]+[、.．][ 　]*(基本案情|基本情况|案情简介|案件基本情况|诉讼过程|裁判结果|裁判理由|审理情况|典型意义|典型价值)[：:]?$`)
+var provinceOffice = regexp.MustCompile(`(?:^|[，。；、\s])[\p{Han}]{2,3}省[\p{Han}]{2,6}市(?:人民检察院|中级人民法院)`)
 
 func itemKey(a *Article, c Case) string {
 	text := c.sourceText
@@ -46,7 +48,7 @@ func itemKey(a *Article, c Case) string {
 	for len(lines) > 0 && (strings.TrimSpace(lines[0]) == a.Title || strings.TrimSpace(lines[0]) == c.Title || creditLine.MatchString(lines[0])) {
 		lines = lines[1:]
 	}
-	for i := max(1, len(lines)-6); i < len(lines); i++ {
+	for i := max(1, len(lines)-12); i < len(lines); i++ {
 		if creditLine.MatchString(strings.TrimSpace(lines[i])) {
 			n := 0
 			for _, s := range lines[i:] {
@@ -59,6 +61,18 @@ func itemKey(a *Article, c Case) string {
 		}
 	}
 	normalize := func(s string) string {
+		s = numberedHeading.ReplaceAllString(s, "$1")
+		// 仅在同案审理法院已经指明同一座城市时，兼容省名省略。
+		if c.Court != "" {
+			s = provinceOffice.ReplaceAllStringFunc(s, func(match string) string {
+				_, tail, _ := strings.Cut(match, "省")
+				city, _, _ := strings.Cut(tail, "市")
+				if strings.Contains(c.Court, city+"市") {
+					return tail
+				}
+				return match
+			})
+		}
 		return strings.Map(func(r rune) rune {
 			if unicode.IsSpace(r) || strings.ContainsRune("，。；、：！？【】《》“”‘’", r) {
 				return -1
@@ -80,7 +94,7 @@ func itemKey(a *Article, c Case) string {
 	return hash(strconv.Itoa(a.ID) + ":" + strconv.Itoa(c.ID))
 }
 
-const libraryEdition = 3
+const libraryEdition = 4
 
 var useBigrams bool
 var hanPair = regexp.MustCompile("[一-龥]{2,8}")

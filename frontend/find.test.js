@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {matchedParts,citationMatcher} from './find.js'
-import {caseSections,caseTitle} from './reading.js'
+import {caseSections,caseTitle,formatLines} from './reading.js'
 test('正文检索按字面匹配并保留用户输入',()=>{
  assert.deepEqual(matchedParts('甲[.*]乙[.*]','[.*]'),['甲','[.*]','乙','[.*]',''])
  assert.deepEqual(matchedParts('（2024）最高法知民终896号','(2024)最高法知民终896号'),['','（2024）最高法知民终896号',''])
@@ -20,4 +20,19 @@ test('目录文字和文中案例标题不同，定位仍然准确',()=>{
   assert.deepEqual(caseSections(body,[{ID:7,Title:title}]).get(7),['【基本案情】','内容'],title)
   assert.ok(!caseTitle(title).includes('入库编号'))
  }
+})
+test('阿拉伯数字目录和多审级案号按案展示',()=>{
+ const cases=[{ID:1,Title:'1.某企业产权纠纷案【诉讼】'},{ID:2,Title:'2.供用电合同纠纷案'}]
+ const row='二审：最高人民法院（2025）最高法知民终417号'
+ const text=[...cases.map(c=>c.Title),cases[0].Title,row,'【基本案情】','第一案正文',cases[1].Title,'基本案情','第二案正文'].join('\n')
+ const parts=caseSections(text,cases)
+ assert.deepEqual(parts.get(1),[row,'【基本案情】','第一案正文'])
+ assert.equal(caseTitle(cases[1].Title),'供用电合同纠纷案')
+ assert.equal(formatLines(parts.get(1))[0].type,'docket')
+})
+test('历史版本的检索能高亮原文中未写年份的引文',()=>{
+ const label='《中华人民共和国海商法》第一百七十二条'
+ const hit=citationMatcher('《中华人民共和国海商法（1992年通过）》第172条','',{[label]:'中华人民共和国海商法（1992年通过）'})
+ assert.equal(hit(label),true)
+ assert.equal(hit('《中华人民共和国海商法》第一百八十一条'),false)
 })

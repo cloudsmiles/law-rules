@@ -201,7 +201,7 @@ func detail(id int) Article {
 type Filter struct {
 	Query, Court, Cause, Since, Sort, Account string
 	Page                                      int
-	Record, Pending                           bool
+	Record, Pending, StrictEdition            bool
 }
 
 func like(s string) string {
@@ -248,9 +248,17 @@ func findPage(f Filter) libraryPage {
 		refs := citations(q)
 		require(len(refs) <= 50, "一次最多检索 50 个条号")
 		for _, ref := range refs {
-			exact += ` AND EXISTS(SELECT 1 FROM reading_citations x WHERE x.article_id=i.article_id AND x.case_id=i.case_id AND (x.law=? OR x.label=?) AND x.num=?)`
 			match := law.FindStringSubmatch(ref)
-			args = append(args, standardName(match[1]), match[1], standardNumber(match[2]))
+			exact += ` AND EXISTS(SELECT 1 FROM reading_citations x WHERE x.article_id=i.article_id AND x.case_id=i.case_id`
+			if f.StrictEdition {
+				exact += " AND x.law=?"
+				args = append(args, standardName(match[1]))
+			} else {
+				exact += " AND (x.law=? OR x.label=?)"
+				args = append(args, standardName(match[1]), match[1])
+			}
+			exact += " AND x.num=?)"
+			args = append(args, standardNumber(match[2]))
 		}
 	}
 	return queryLibrary(f, q, scope+exact, args, exact != "")

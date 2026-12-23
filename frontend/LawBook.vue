@@ -79,7 +79,7 @@ async function reverseLookup(page=0){
  loadingLinks.value=true;linkError.value=''
  try{
   const query='《'+book.value.Name+'》'+canonicalNo(current.value.No)
-  const data=await props.api('library',{Filter:{Query:query,Page:page}})
+  const data=await props.api('library',{Filter:{Query:query,Page:page,StrictEdition:true}})
   if(seq===linkSeq)linked.value=data
  }catch(e){if(seq===linkSeq)linkError.value=e.message}
  finally{if(seq===linkSeq)loadingLinks.value=false}

@@ -32,7 +32,7 @@ export function lookupNumbers(input,bookName){
   return group[2].match(numberPattern).map(toNo)
 }
 
-const privateDocument=/^《(?:协议|协议书|合同|补充协议|合作协议|买卖合同|租赁合同|房屋租赁合同|劳动合同|借款合同|服务合同|承诺书|调解协议|调解协议书|公司章程|章程|和解协议|离婚协议|离婚协议书|施工合同|保险合同|用户协议|商品房买卖合同|委托合同|股权转让协议|担保合同|合伙协议|调解书|判决书)》/
+const privateDocument=/^《(?:协议|协议书|合同|补充协议|合作协议|买卖合同|租赁合同|房屋租赁合同|劳动合同|借款合同|服务合同|承诺书|调解协议|调解协议书|公司章程|章程|和解协议|离婚协议|离婚协议书|自愿离婚协议书|施工合同|保险合同|用户协议|商品房买卖合同|委托合同|股权转让协议|担保合同|合伙协议|调解书|判决书)》/
 export function linkCitations(blocks, laws) {
   laws=laws.filter(s=>!privateDocument.test(s))
   const key=s=>s.replace(/\s/g,'')

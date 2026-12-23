@@ -97,4 +97,18 @@ func TestLibraryDB(t *testing.T) {
 	if findPage(Filter{Query: "甲案"}).Total != 1 {
 		t.Fatal("重建索引")
 	}
+	sea := Article{Title: "海上救助", Original: "《中华人民共和国海商法》第一百七十二条第二项规定的财产，同时援引《中华人民共和国海商法》第一百八十一条。"}
+	extract(&sea)
+	transaction(func(tx *sql.Tx) { save(tx, &sea, false) })
+	for q, want := range map[string]int{"《中华人民共和国海商法（1992年通过）》第172条": 1, "《中华人民共和国海商法》第172条": 0, "《中华人民共和国海商法》第181条": 1} {
+		if got := findPage(Filter{Query: q, StrictEdition: true}).Total; got != want {
+			t.Fatal("反查时不能混用版本", q, got)
+		}
+	}
+	if got := findPage(Filter{Query: "《中华人民共和国海商法》第172条"}).Total; got != 1 {
+		t.Fatal("按原文检索仍应命中", got)
+	}
+	if len(visibleDetail(sea.ID).LawNames) != 1 {
+		t.Fatal("缺少按条号指定的历史版本")
+	}
 }

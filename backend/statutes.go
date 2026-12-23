@@ -21,6 +21,14 @@ type publication struct {
 }
 
 var publications = []publication{
+	{"中华人民共和国食品安全法", "https://www.beijing.gov.cn/zhengce/zhengcefagui/qtwj/202603/t20260325_4565776.html", "北京市人民政府", "2025 年修正", 154, "2025年9月12日", "第一百五十四条", 1},
+	{"最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）", "https://www.court.gov.cn/zixun/xiangqing/278191.html", "最高人民法院", "2020 年公布", 14, "法释〔2020〕14号", "第十四条", 1},
+	{"中华人民共和国婚姻法", "https://mzj.sh.gov.cn/MZ_zhuzhan255_0-2-8-15-55-239/20200629/MZ_zhuzhan255_7813.html", "上海市民政局", "2001 年修正 · 已废止", 51, "2001年4月28日", "第五十一条", 1},
+	{"最高人民法院关于民事执行中变更、追加当事人若干问题的规定", "https://www.court.gov.cn/fabu/xiangqing/282661.html", "最高人民法院", "2020 年修正", 35, "为正确处理民事执行中变更、追加当事人问题", "第三十五条", 1},
+	{"最高人民法院关于在审判工作中促进提质增效 推动实质性化解矛盾纠纷的指导意见", "https://www.court.gov.cn/zixun/xiangqing/451431.html", "最高人民法院", "2024 年印发", 17, "法发〔2024〕16号", "第十七条", 1},
+	{"中华人民共和国海商法（1992年通过）", "https://policy.mofcom.gov.cn/claw/clawContent.shtml?id=11091", "商务部全球法规网", "1992 年通过 · 历史版本", 278, "1992年11月7日", "第二百七十八条", 1},
+	{"中华人民共和国海商法", "https://sfj.gz.gov.cn/ztlm/gzsswflfw/xwzx/qt/content/mpost_10518518.html", "广州市司法局", "2025 年修订", 310, "2025年10月28日", "第三百一十条", 1},
+	{"最高人民法院、最高人民检察院、公安部关于依法惩治网络暴力违法犯罪的指导意见", "https://www.court.gov.cn/zixun/xiangqing/412992.html", "最高人民法院", "2023 年印发", 20, "法发〔2023〕14号", "20.", 1},
 	{"最高人民法院关于审理编造、故意传播虚假恐怖信息刑事案件适用法律若干问题的解释", "https://www.court.gov.cn/zixun/xiangqing/5723.html", "最高人民法院", "2013 年公布", 6, "2013年9月16日", "第六条", 1},
 	{"中华人民共和国律师法（2017年修正）", "https://www.beijing.gov.cn/zhengce/zhengcefagui/qtwj/202008/t20200803_1970637.html", "北京市人民政府", "2017 年修正 · 案例引用版本", 60, "2017年9月1日", "第六十条", 1},
 	{"中华人民共和国律师法", "https://sfj.beijing.gov.cn/sfj/zwgk/2024zcwj/744120751/fl91/744123073/", "北京市司法局", "2026 年修正", 65, "2026年8月28日", "第六十五条", 1},
@@ -274,8 +282,9 @@ func catalogue() []statuteBook {
 	return out
 }
 func statute(name string) statuteBook {
+	name = standardName(name)
 	for _, src := range publications {
-		if src.Name != standardName(name) {
+		if src.Name != name {
 			continue
 		}
 		book := statuteBook{publication: src}

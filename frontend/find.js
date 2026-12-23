@@ -21,6 +21,6 @@ export function citationMatcher(query,text,names={}){
  const numbers=lookupNumbers(q,ref.name)
  return label=>{
   const value=splitLaw(label)
-  return value && name(value.name)===wanted && numbers.includes(toNo(value.no))
+  return value && (name(value.name)===wanted || name(names[label]||value.name)===wanted) && numbers.includes(toNo(value.no))
  }
 }

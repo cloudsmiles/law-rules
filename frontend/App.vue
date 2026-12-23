@@ -60,9 +60,11 @@ function fromLink(){
 }
 async function loadReader(id,caseId,push,keyword=''){
  const article=await api('detail',{ID:+id})
- const cid=Number(caseId)||0
+ const requested=Number(caseId)||0
+ const cid=article.CaseAliases?.[requested]||requested
  if(cid && !article.Cases?.some(c=>c.ID===cid))throw Error('这个案例已变更，请重新检索')
  if(push) history.pushState({lawReader:true},'',readHash(id,cid))
+ else if(requested!==cid)history.replaceState(history.state,'',readHash(id,cid))
  reading.value={article,caseId:cid,keyword}
 }
 function read(id,caseId,keyword){run(()=>loadReader(id,caseId,true,keyword))}
@@ -214,7 +216,7 @@ onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);doc
  <nav><button :class="{active:view==='library'}" @click="change('library')"><Library/>资料库</button>
  <button :class="{active:view==='codes'}" @click="change('codes')"><BookOpen/>法规库</button>
  <button :class="{active:view==='jobs'}" @click="change('jobs')"><Inbox/>采集任务</button></nav>
- <div class="bar-tools"><SyncPanel/><ThemeSwitch/><button class="primary" @click="dialog='import';error=''"><Plus/>导入文章</button></div>
+ <div class="bar-tools"><SyncPanel/><ThemeSwitch/><button class="primary" aria-label="导入文章" @click="dialog='import';error=''"><Plus/><span>导入<span class="import-label">文章</span></span></button></div>
 </div></header>
 
 <main v-if="view==='library'">

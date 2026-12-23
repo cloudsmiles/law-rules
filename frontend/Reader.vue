@@ -32,7 +32,7 @@ try {
 
 const source = computed(() => props.article.URL?.startsWith('https://www.court.gov.cn/') ? '最高人民法院官网' : (props.article.Author||'微信公众号'))
 const sections = computed(() => caseSections(props.article.Cleaned, cases.value))
-const caseLines = computed(() => sections.value.get(current.value))
+const caseLines = computed(() => selected.value?.ReadingPart ? linesOf(selected.value.ReadingPart) : sections.value.get(current.value))
 const title = computed(() => selected.value ? caseTitle(selected.value.Title) : props.article.Title)
 const titleParts = computed(() => {
   const parts = title.value.split('——')
@@ -57,8 +57,12 @@ const metadata=computed(()=>caseMetadata(selected.value,props.article,blocks.val
 function showLaw(label){
   const law=splitLaw(label)
   if(!law)return
-  law.name=props.article.LawNames?.[law.name]||resolveName(law.name,props.article.Cleaned)
-  const related=(references.value.groups.get(label)||[label]).map(value=>({
+  const edition=value=>{
+    const name=splitLaw(value).name
+    return props.article.LawNames?.[value]||props.article.LawNames?.[name]||resolveName(name,props.article.Cleaned)
+  }
+  law.name=edition(label)
+  const related=(references.value.groups.get(label)||[label]).filter(value=>edition(value)===law.name).map(value=>({
     no:splitLaw(value).no, hits:references.value.hits.get(value)||[]
   }))
   const hits=related.flatMap(r=>r.hits)
