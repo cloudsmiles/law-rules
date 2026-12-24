@@ -59,6 +59,7 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS posts(url TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',published TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS receipts(target TEXT,url TEXT,state TEXT,attempts INTEGER,due INTEGER,PRIMARY KEY(target,url));
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT);
+        CREATE TABLE IF NOT EXISTS layouts(url TEXT PRIMARY KEY,structure TEXT);
     """)
     return db
 
@@ -74,7 +75,7 @@ def value(db, key, default=""):
 
 
 def save(db, article):
-    if set(article) != FIELDS or article["Account"] != ACCOUNT:
+    if set(article) - {'Structure'} != FIELDS or article["Account"] != ACCOUNT:
         raise ValueError("非指定公众号")
     url = canonical(article["URL"])
     title, body = article["Title"].strip(), article["Original"].strip()
@@ -86,6 +87,8 @@ def save(db, article):
         db.execute("""INSERT INTO posts VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET
             title=excluded.title,body=excluded.body,published=excluded.published WHERE posts.body=''""",
             (url,title,body,article["Published"]))
+        if article.get('Structure'):
+            db.execute('INSERT OR REPLACE INTO layouts VALUES(?,?)', (url, article['Structure']))
 
 
 def enqueue(db, links):
@@ -233,7 +236,11 @@ def flush(db, target, token, send=upload, delay=1):
         WHERE p.body<>'' AND (r.state IS NULL OR r.due BETWEEN 1 AND ?) ORDER BY p.rowid LIMIT 20""",
         (target,int(time.time()))).fetchall()
     for url,title,body,published,attempts in pending:
-        state = send(target,token,dict(Account=ACCOUNT,URL=url,Title=title,Original=body,Published=published))
+        post = dict(Account=ACCOUNT,URL=url,Title=title,Original=body,Published=published)
+        layout = db.execute('SELECT structure FROM layouts WHERE url=?', (url,)).fetchone()
+        if layout and len(layout[0].encode()) + len(body.encode()) < 3000000:
+            post['Structure'] = layout[0]
+        state = send(target,token,post)
         ok = state in ("inserted","duplicate","dismissed")
         due = 0 if ok else int(time.time())+min(3600,60*2**min(6,attempts))
         with db:

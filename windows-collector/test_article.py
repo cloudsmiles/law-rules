@@ -13,6 +13,12 @@ HTML = """<html><head><title>测试</title></head>
 
 
 class ArticleTest(unittest.TestCase):
+    def test_structure(self):
+        page = HTML.replace('甲<span>乙</span>。', '<h2><span>标题</span></h2><b>重点</b>内容')
+        item = parse_page(page.encode(), URL)
+        self.assertIn('标题\n重点内容', item['Original'])
+        self.assertIn('<h2>标题</h2><b>重点</b>内容', item.get('Structure', ''))
+
     def test_plain(self):
         item = parse_page(HTML.encode(), URL+"#rd")
         self.assertEqual(item, {"Account": "最高人民法院", "URL": URL,

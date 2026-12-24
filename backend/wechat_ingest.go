@@ -36,6 +36,7 @@ func accountOverview() []map[string]string {
 
 // 只接收公开文章字段。客户端没有指定数据库 ID、修改文章和读取资料的权限。
 type wechatPost struct {
+	Structure                                string
 	Account, URL, Title, Published, Original string
 }
 
@@ -77,6 +78,7 @@ func (p wechatPost) article() Article {
 		require(e == nil, "发布时间格式错误")
 	}
 	require(!strings.Contains(a.Original, "wappoc_appmsgcaptcha") && !strings.HasPrefix(a.Original, "环境异常") && !strings.HasPrefix(a.Original, "访问验证"), "不能提交验证页")
+	a.Structure = p.Structure
 	extract(&a)
 	require(len(a.Cases) <= 300 && len(a.Laws) <= 500, "文章结构超出限制")
 	return a

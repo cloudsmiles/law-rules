@@ -1,6 +1,6 @@
 """只解析调用者提供的公开微信文章 HTML，不请求网络。"""
 from datetime import datetime, timedelta, timezone
-from html import unescape
+from html import unescape, escape
 from html.parser import HTMLParser
 import re
 
@@ -9,6 +9,8 @@ from native import _url
 
 _ACCOUNT = "最高人民法院"
 _BLOCKS = {"p", "br", "div", "section", "li", "blockquote", "h1", "h2", "h3", "tr"}
+_BLOCKS.update({'h4','h5','h6'})
+_RICH = {'strong','b','blockquote','ul','ol','li','table','tr','td','th',*(f'h{i}' for i in range(1,7))}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
          "param", "source", "track", "wbr"}
 _VERIFY = re.compile(r"访问验证|安全验证|环境异常|请输入验证码|拖动滑块|请先登录|登录后查看|操作频繁|访问受限")
@@ -24,6 +26,8 @@ class _Page(HTMLParser):
         self.scripts = []
         self.count = {}
         self.challenge = False
+        self.structure = []
+        self.rich = False
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
@@ -41,6 +45,9 @@ class _Page(HTMLParser):
             self.count[field] = self.count.get(field, 0) + 1
         if not hidden and field == "js_content" and tag in _BLOCKS:
             self.fields[field].append("\n")
+        if not hidden and field == 'js_content' and tag in _BLOCKS | _RICH:
+            self.structure.append(f'<{tag}>')
+            self.rich |= tag in _RICH
         if tag not in _VOID:
             if len(self.stack) >= 512:
                 raise RuntimeError("微信页面嵌套异常")
@@ -52,6 +59,8 @@ class _Page(HTMLParser):
         for i in range(len(self.stack)-1, -1, -1):
             if self.stack[i][0] == tag:
                 _, field, hidden = self.stack[i]
+                if not hidden and field == 'js_content' and tag in _BLOCKS | _RICH:
+                    self.structure.append(f'</{tag}>')
                 if not hidden and field == "js_content" and tag in _BLOCKS:
                     self.fields[field].append("\n")
                 del self.stack[i:]
@@ -65,6 +74,8 @@ class _Page(HTMLParser):
             self.scripts.append(data)
         elif not hidden and field:
             self.fields[field].append(data)
+            if field == 'js_content':
+                self.structure.append(escape(data, quote=False))
 
     def text(self, field):
         return "".join(self.fields[field]).strip()
@@ -123,7 +134,8 @@ def parse_page(raw: bytes, url: str) -> dict:
         if _VERIFY.fullmatch(title):
             raise RuntimeError("微信要求访问验证，已暂停")
         original = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        return {"Account": _ACCOUNT, "URL": source, "Title": title,
+        extra = {'Structure': ''.join(page.structure)} if page.rich else {}
+        return {**extra, "Account": _ACCOUNT, "URL": source, "Title": title,
                 "Published": _published(page, script), "Original": original}
     except RuntimeError:
         raise

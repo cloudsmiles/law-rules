@@ -15,6 +15,8 @@ import (
 const account = "最高人民法院"
 
 type Article struct {
+	Structure                                              string            `json:"-"`
+	Formatted                                              string            `json:",omitempty"`
 	CaseAliases                                            map[int]int       `json:",omitempty"`
 	LawNames                                               map[string]string `json:",omitempty"`
 	ID, Revision                                           int
@@ -93,7 +95,8 @@ func parse(raw, final string) (a Article, reason string) {
 			a.Links = append(a.Links, href)
 		}
 	})
-	content.Find("p,div,section,br,li,h1,h2,h3,tr").AfterHtml("\n")
+	a.Structure, _ = content.Html()
+	content.Find("p,div,section,br,li,h1,h2,h3,h4,h5,h6,tr,blockquote").BeforeHtml("\n").AfterHtml("\n")
 	a.Original = strings.TrimSpace(content.Text())
 	if a.Title == "" || a.Original == "" {
 		return a, "缺少标题或正文"
@@ -175,6 +178,7 @@ func extract(a *Article) {
 			lines = append(lines, s)
 		}
 	}
+	lines = trimWechatFooter(lines)
 	a.Cleaned = docketHeading.ReplaceAllString(strings.Join(lines, "\n"), "【案号】")
 	a.Laws = citations(a.Cleaned)
 	a.Kind = "实务文章"
