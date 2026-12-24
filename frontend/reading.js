@@ -107,7 +107,28 @@ export function paragraphsOf(line) {
   return result
 }
 
-export function formatLines(lines, raw = false) {
+function layoutOf(line, markup) {
+  if (!markup || line === markup) return
+  const prefix = markup.match(/^(#{1,6}|>|-|\d+\.) /)?.[1]
+  const body = prefix ? markup.slice(prefix.length+1).trim() : markup
+  const row = /^\|.*\|$/.test(body)
+  const cells = row ? body.slice(1,-1).replaceAll('**','').split('|') : null
+  const bold = []
+  let offset = 0
+  const plain = body.replace(/\*\*([^*]+)\*\*/g, (_,content,i)=>{
+    bold.push([i-offset,i-offset+content.length]); offset+=4
+    return content
+  })
+  if ((cells ? cells.join('') : plain) !== line) return
+  const type = prefix?.startsWith('#') ? 'h'+prefix.length : prefix==='>' ? 'blockquote' : prefix ? 'li' : row ? 'tr' : 'text'
+  return {type,text:line,bold,cells,marker:prefix==='-'?'•':prefix}
+}
+
+export function formatLines(lines, raw = false, formatted = '', fullText = '') {
+  const layout = linesOf(formatted)
+  const entire = linesOf(fullText).join('\n')
+  const start = ('\n'+entire+'\n').indexOf('\n'+lines.join('\n')+'\n')
+  let position = start>0 ? entire.slice(0,start).split('\n').length-1 : 0
   const blocks = []
   const normalized = lines.join('\n').replace(/^【\s*案\s*号\s*】[：:]?[ \t　]*$/gm, '【案号】')
   let inDockets = false
@@ -115,6 +136,11 @@ export function formatLines(lines, raw = false) {
     if (!line) continue
     if (raw) {
       blocks.push({type:'text', text:line})
+      continue
+    }
+    const styled=layoutOf(line,layout[position++])
+    if (styled && (styled.type!=='text' || !heading.test(line))) {
+      blocks.push(styled)
       continue
     }
     if (inDockets || !blocks.length || blocks.at(-1)?.type==='docket') {
@@ -125,7 +151,7 @@ export function formatLines(lines, raw = false) {
       }
     }
     inDockets = line === '【案号】'
-    if (heading.test(line) || (/^[一二三四五六七八九十]+、/.test(line) && line.length < 28 && !/[。；]/.test(line))) {
+    if (heading.test(line) || /^(法院认为|法条链接|案情回顾|裁判分析|法官释法|案情介绍|案件详情|普法课堂)[：:]?$/.test(line) || (/^[一二三四五六七八九十]+、/.test(line) && line.length < 28 && !/[。；]/.test(line))) {
       blocks.push({type: 'section', text: line})
     } else if (isCase(line) && line.length < 150) {
       blocks.push({type: 'case', text: line})

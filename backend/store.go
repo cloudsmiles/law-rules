@@ -125,6 +125,7 @@ func save(tx *sql.Tx, a *Article, manual bool) {
 	exec(tx, "DELETE FROM article_case WHERE article_id=?", a.ID)
 	exec(tx, "DELETE FROM article_law WHERE article_id=?", a.ID)
 	linkLaws(tx, a.ID, 0, a.Laws)
+	saveLayout(tx, a)
 	indexed := *a
 	indexed.Cases = slices.Clone(a.Cases)
 	for i, c := range a.Cases {
@@ -172,6 +173,9 @@ func detail(id int) Article {
 	transaction(func(tx *sql.Tx) {
 		check(tx.QueryRow("SELECT id,revision,url,title,author,published,COALESCE(original,''),COALESCE(cleaned,''),COALESCE(kind,''),reviewed,COALESCE(images,'[]') FROM articles WHERE id=?", id).Scan(&a.ID, &a.Revision, &a.URL, &a.Title, &a.Author, &a.Published, &a.Original, &a.Cleaned, &a.Kind, &a.Reviewed, &images))
 		check(json.Unmarshal([]byte(images), &a.Images))
+		for _, row := range rows(tx, "SELECT formatted FROM article_layout WHERE article_id=?", id) {
+			a.Formatted = row["formatted"]
+		}
 		a.Laws = laws(tx, "article_law l ON l.law_id=p.id WHERE article_id=?", id)
 		r, e := tx.Query("SELECT id,revision,title,docket,court,cause,category,decided,facts,focus,reasoning,outcome,holding,attribute,origin,verified,ai FROM cases JOIN article_case ac ON ac.case_id=id LEFT JOIN reading_search rp ON rp.article_id=ac.article_id AND rp.case_id=id WHERE ac.article_id=? ORDER BY rp.seq_no,id", id)
 		check(e)

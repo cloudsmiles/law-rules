@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS wechat_publications (
  FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE,
  FOREIGN KEY(account) REFERENCES wechat_accounts(name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS article_layout (
+ article_id BIGINT PRIMARY KEY, formatted MEDIUMTEXT NOT NULL,
+ FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS library_build (
  article_id BIGINT PRIMARY KEY, edition INT NOT NULL,
  FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE

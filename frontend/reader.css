@@ -125,3 +125,10 @@ html:has(.reader),html:has(.shade){overflow:hidden}
   .prose p{letter-spacing:.018em}
   .case-meta{font-size:13px}
 }
+.prose h1{font-size:1.42em;line-height:1.5;margin:1.7em 0 .8em;color:var(--heading)}
+.prose h4,.prose h5,.prose h6{font-size:1em;margin:1.3em 0 .6em}
+.prose blockquote{margin:1em 0;padding:.45em 1em;border-left:3px solid var(--accent-ink)}
+.prose p.reading-item{padding-left:2em;position:relative}
+.reading-item::before{content:attr(data-marker);position:absolute;left:.4em;color:var(--accent-ink)}
+.prose p.reading-row{display:flex;margin:0;text-align:left}
+.reading-row>*{flex:1;min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);padding:.4em}

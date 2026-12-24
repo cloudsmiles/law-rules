@@ -67,7 +67,20 @@ export function linkCitations(blocks, laws) {
       if(linked.length>1)for(const label of linked)groups.set(label,[...new Set(linked)])
     }
     if(from<b.text.length)parts.push({text:b.text.slice(from)})
-    return {...b,parts}
+    if (!b.bold?.length && !b.cells) return {...b,parts}
+    let cursor=0
+    const edges=new Set(b.bold.flat())
+    let cellEnd=0
+    for(const cell of b.cells||[]) edges.add(cellEnd+=cell.length)
+    const styled=parts.flatMap(part=>{
+      const begin=cursor
+      cursor+=part.text.length
+      if(part.label)return [part]
+      const stops=[begin,...[...edges].filter(n=>n>begin&&n<cursor).sort((a,b)=>a-b),cursor]
+      return stops.slice(1).map((end,i)=>({text:b.text.slice(stops[i],end),cell:!!b.cells,
+        bold:b.bold.some(([l,r])=>l<=stops[i]&&stops[i]<r)}))
+    })
+    return {...b,parts:styled}
   })
   return {lines,hits,groups,labels:[...new Set([...hits.keys(),...laws])]}
 }

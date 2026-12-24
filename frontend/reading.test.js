@@ -1,4 +1,11 @@
 import test from 'node:test'
+test('阅读结构只能修饰原文，不能添加脚本或替换内容',()=>{
+  const blocks=formatLines(['专题','审理','重点内容','基本案情','法院认为'],false,'# 专题\n## 审理\n**重点**内容\n<script>恶意</script>')
+  assert.deepEqual(blocks.map(b=>b.type),['h1','h2','text','section','section'])
+  assert.deepEqual(blocks[2].bold,[[0,2]])
+  assert.equal(blocks[3].text,'基本案情')
+  assert.equal(formatLines(['专题'],true,'# 专题')[0].type,'text')
+})
 import assert from 'node:assert/strict'
 import { caseMetadata, caseSections, caseTitle, formatLines, paragraphsOf, webLinks } from './reading.js'
 
