@@ -1,4 +1,5 @@
 <script setup>
+import {publication,rollSummary} from './collection.js'
 import SyncPanel from './SyncPanel.vue'
 import {api} from './requests.js'
 import {connected,startSync,stopSync} from './sync.js'
@@ -13,7 +14,22 @@ import {Scale,BookmarkCheck,Search,Plus,Library,Inbox,Clock3,SlidersHorizontal,X
 const view=ref('library'), info=ref({counts:{},source:{}}), results=ref([]), jobs=ref([])
 const filters=ref(false), query=ref({}), page=ref(0), jobPage=ref(0)
 const jobState=ref(''), jobSource=ref(0), jobCounts=ref({}), jobList=ref(null)
-const sourceNames={1:'公众号',2:'官网',3:'公众号转载'}
+const sourceNames={1:'公众号',2:'最高法官网',3:'北京日报转载'}
+const jobTitle=ref(''),preview=ref(null)
+const secureAdmin=window.isSecureContext
+function reviewAccount(Label){
+ run(async()=>{preview.value={Label,...await api('cleanPreview',{Label})}})
+}
+function applyReview(){
+ const {Label,Token,Changes}=preview.value
+ if(!confirm(`确认清理${Label}的 ${Changes.length} 篇文章？原文将保留。`))return
+ run(async()=>{
+  await api('cleanApply',{Label,Token})
+  preview.value=null
+  notify('清理完成')
+  await refresh()
+ })
+}
 const jobStates=['','待采集','采集中','待处理','已完成','人工完成','已暂停']
 const jobTotal=computed(()=>jobCounts.value[jobState.value]||0)
 const jobPages=computed(()=>Math.ceil(jobTotal.value/20))
@@ -52,8 +68,8 @@ const accounts=computed(()=>info.value.accounts||[])
 const libraryTop=ref(null)
 function sourceName(r){
  if(r.source_id==='2')return '最高法官网'
- if(r.source_id==='3'||r.author?.includes('转载'))return '公众号转载'
- if(r.account)return r.account+' · 微信'
+ if(r.source_id==='3')return '北京日报转载 · 最高法公众号'
+ if(r.account)return r.account+'公众号'
  return r.author||'个人资料'
 }
 function fromLink(){
@@ -137,7 +153,7 @@ async function refresh(){
 }
 async function loadJobs(state,source,page){
  const version=++jobVersion
- const data=await api('jobs',{State:state,SourceID:source,Page:page,WithCounts:true})
+ const data=await api('jobs',{State:state,SourceID:source,Page:page,WithCounts:true,Label:jobTitle.value.trim()})
  if(version!==jobVersion)return
  jobs.value=data.Items
  jobCounts.value=data.Counts
@@ -252,9 +268,8 @@ onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);doc
    <button v-for="(label,key) in {all:hasFilters?'检索结果':'全部资料',recent:'最近阅读',saved:'我的收藏'}" :key="key" :aria-pressed="section===key" @click="section=key">{{label}} <small>{{key==='all'?total:shelf[key].length}}</small></button>
   </div>
   <select v-if="section==='all'" v-model="sort" aria-label="结果排序" :disabled="busy" @change="search(false,0,applied)">
-   <option value="">{{hasFilters?'按相关度':'最近入库'}}</option>
-   <option value="date">按发布日期</option>
-   <option v-if="hasFilters" value="recent">最近入库</option>
+   <option value="">按发布时间</option>
+   <option value="relevance">按相关度</option>
   </select>
  </div>
  <small v-if="storageError" role="alert">浏览器存储不可用，收藏和进度只能临时保留。</small>
@@ -273,14 +288,14 @@ onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);doc
  <div v-if="hasFilters" class="row"><small>{{[applied.Query,applied.Account,applied.Court,applied.Cause,applied.Since].filter(Boolean).join(' · ')}} · {{total}} 条</small>
  <button @click="query={};sort='';search(false)">清除条件</button></div>
  <article v-for="r in results.slice(0,20)" :key="r.id+'-'+r.case_id">
- <div class="row"><span class="tag">{{r.case_id?'案例':r.kind}}</span><small><Highlight :text="r.docket||r.published" :query="applied.Query"/></small></div>
+ <div class="row result-meta"><span class="tag">{{r.case_id?'案例':r.kind}}</span><span class="tag origin-tag">{{sourceName(r)}}</span><small>{{publication(r)}}</small></div>
  <h3><button class="result-title" @click="read(r.id,r.case_id,applied.Query)"><span><Highlight :text="r.title||r.article" :query="applied.Query"/></span> <ChevronRight/></button></h3>
  <p class="snippet"><Highlight :text="r.summary" :query="applied.Query"/></p>
- <div class="result-foot"><small><Highlight :text="[sourceName(r),r.court,r.cause,r.title&&r.article].filter(Boolean).join(' · ')" :query="applied.Query"/></small>
+ <div class="result-foot"><small><Highlight :text="[r.court,r.docket,r.cause,r.title&&r.article].filter(Boolean).join(' · ')" :query="applied.Query"/></small>
  <a v-if="r.url" :href="r.url" target="_blank" rel="noreferrer">{{r.source_id==='2'?'官网原文':r.source_id==='3'?'转载页':'原文'}}<ArrowUpRight/></a>
  <button v-if="+r.copies>1" :aria-expanded="!!r.copiesList" @click="expandSources(r)">{{r.copiesList?'收起来源':'另有 '+(r.copies-1)+' 个来源'}}</button></div>
  <div v-for="o in r.copiesList" class="result-foot source-copy" :key="o.id">
-  <small>{{sourceName(o)}} · {{o.published?.slice(0,10)}} · {{o.title}}</small>
+  <span class="tag origin-tag">{{sourceName(o)}}</span><small>{{publication(o)}} · {{o.title}}</small>
   <button @click="read(o.id,o.case_id,applied.Query)">阅读</button>
   <a v-if="o.url" :href="o.url" target="_blank" rel="noreferrer">原文<ArrowUpRight/></a>
  </div>
@@ -321,41 +336,47 @@ onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);doc
 </main>
 <main v-else>
  <div class="row"><h1>采集任务</h1><button @click="run(refresh)"><RotateCw/>刷新</button></div>
+ <p v-if="info.stats">累计入库 {{info.counts.articles}} 篇　今日入库 {{info.stats.today}} 篇　采集中 {{info.stats.active}} 篇　待处理 {{info.stats.failed}} 篇</p>
  <section class="channels" aria-label="微信公众号">
   <div class="row"><h2>微信公众号 <small>{{accounts.length}} 个</small></h2><small>点选账号查看原文</small></div>
   <div v-if="info.collector" class="collector-line"><span class="tag">{{info.collector.Online?(info.collector.Paused?'已暂停':'在线'):'暂未连接'}}</span><span>Windows · {{info.collector.Account||'全部账号'}}</span> <span>待正文 {{info.collector.Pending}} · 待上送 {{info.collector.Ready}}</span><small>最近报告 {{info.collector.Last}}</small></div>
   <p v-else-if="info.wechatIngest"><small>尚未收到 Windows 采集端状态。采集端持续运行时会定期报告进度。</small></p>
   <div class="channel-grid">
-   <button v-for="a in accounts" :key="a.name" @click="accountSearch(a.name)" :disabled="busy">
+   <div v-for="a in accounts" :key="a.name">
+   <button @click="accountSearch(a.name)" :disabled="busy">
     <span>{{a.name}}</span><b>{{a.total}} 篇</b>
-    <small>{{a.last_ok?'最近入库 '+a.last_ok.slice(0,16):'尚无已入库原文'}}</small>
+    <small>{{a.latest?'最新发布 '+a.latest.slice(0,10):'暂无发布日期'}}</small>
    </button>
+   <button :disabled="busy||!+a.total" @click="reviewAccount(a.name)">预览清理</button>
+   </div>
   </div>
+  <article v-if="preview">
+   <div class="row"><h3>{{preview.Label}} · 清理规则 {{preview.Version}}</h3><button @click="preview=null">关闭</button></div>
+   <p>检查 {{preview.Checked}} 篇，跳过 {{preview.Skipped}} 篇，拟清理 {{preview.Changes.length}} 篇。</p>
+   <details v-for="item in preview.Changes" :key="item.ID"><summary>{{item.Title}}</summary><p>保留至：{{item.End}}</p><p>将移除：<del>{{item.Removed}}</del></p></details>
+   <button v-if="secureAdmin&&preview.Changes.length" :disabled="busy" @click="applyReview">确认清理</button>
+   <small v-if="!secureAdmin">请使用 HTTPS 或本机连接进行管理。</small>
+  </article>
  </section>
- <details class="source-options">
- <summary>采集来源与设置 <small v-for="s in info.sources" :key="s.id">{{sourceNames[s.id]}} · {{s.id==='1'&&info.receiveOnly?'接收上送':s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'运行中'}}</small></summary>
- <article v-for="s in info.sources" :key="s.id">
- <template v-if="s.id==='1'&&info.receiveOnly">
- <div class="row"><h2>微信公众号 · 接收 Windows 上送</h2><span class="tag">仅接收</span></div>
- <p>采集、断点恢复和失败重试在 Windows 电脑上执行。此服务器只接收并整理公众号原文。</p>
- <small>已完成 {{s.done||0}} 篇　最近入库 {{s.last_ok||'暂无'}}</small>
- </template>
- <template v-else>
+ <component v-for="s in info.sources?.filter(x=>x.id!=='1'||!info.receiveOnly)" :key="s.id" :is="s.id==='3'?'details':'section'" class="source-options">
+ <summary v-if="s.id==='3'">北京日报转载 · 备用来源 <small>累计 {{s.done||0}} 篇 · {{s.enabled==='0'?'已暂停':'近一年'}}</small></summary>
+ <article>
  <div class="row"><h2>{{s.id==='3'?'北京日报 · 最高法公众号转载':s.id==='2'?'最高法官网 · 典型案例':'微信公众号'}} · {{s.enabled==='0'?'已暂停':s.message==='未配置订阅地址'?'链接采集':'自动采集'}}</h2>
  <button @click="command(s.enabled==='1'?'disable':'enable',s.id)">{{s.enabled==='1'?'暂停来源':'恢复来源'}}</button></div>
- <div class="row"><span>已完成 {{s.done||0}} 篇<span v-if="+s.manual">　人工完成 {{s.manual}} 篇</span>　排队 {{s.queued||0}} 篇　待处理 {{s.failed||0}} 篇</span><span>{{s.message||'等待检查'}}</span></div>
- <p v-if="s.id==='2'">自动回补近一年发布的案例，之后每 6 小时复查。当前计划检查第 {{s.page_no}} 页。</p>
- <p v-else-if="s.id==='3'">每小时查看北京日报公开新闻列表，只收录明确署名最高人民法院微信公众号的转载。与微信原文下载分开运行。</p>
+ <div class="row"><span>累计自动入库 {{s.done||0}} 篇<span v-if="+s.manual">　人工完成 {{s.manual}} 篇</span>　排队 {{s.queued||0}} 篇　待处理 {{s.failed||0}} 篇</span></div>
+ <p>本次检查：{{rollSummary(s.message)||'等待检查'}}</p>
+ <p v-if="s.id==='2'">回补近三年典型案例，之后每 6 小时复查。下一页：{{s.page_no}}。<button v-if="secureAdmin&&s.enabled==='1'" :disabled="busy" @click="run(async()=>{await api('checkCourt');notify('已安排检查')})">立即检查</button></p>
+ <p v-else-if="s.id==='3'">每小时查新并检索近一年转载，仅收录署名最高人民法院微信公众号的文章。</p>
  <p v-else>有订阅地址时每小时查新。微信要求访问验证时暂停，不影响官网采集。</p>
  <p v-if="s.enabled==='0' && s.failure==='访问验证'" role="alert">微信要求访问验证，正文下载已暂停。恢复来源后，已暂停的批次还需点击“继续批次”。也可以把已验证的网页另存为 HTML 到 feed 文件夹，系统会自动匹配并入库。</p>
  <small>上次检查 {{s.checked||'暂无'}}　上次自动入库 {{s.last_ok||'暂无'}}　{{s.failure}}　{{s.enabled==='1' && s.due && s.message!=='未配置订阅地址'?'下次检查 '+s.due:''}}</small>
  <small v-if="s.id==='1'&&info.wechatIngest" class="upload-hint">已启用 Windows 公众号上送，网页下载暂停时仍可接收原文。</small>
- </template>
  </article>
- </details>
+ </component>
  <section ref="jobList" class="job-list" aria-label="任务列表">
  <div class="row job-heading">
-   <h2>任务列表 <small>共 {{jobTotal}} 条</small></h2>
+   <h2>采集记录 <small>共 {{jobTotal}} 条</small></h2>
+   <form @submit.prevent="filterJobs(jobState)"><input type="search" v-model="jobTitle" placeholder="搜索文章标题" aria-label="搜索文章标题" @search="filterJobs(jobState)"><button :disabled="busy">搜索</button></form>
    <select aria-label="筛选采集来源" :value="jobSource" :disabled="busy" @change="filterJobs(jobState,Number($event.target.value))">
     <option value="0">全部来源</option><option value="1">微信公众号</option><option value="2">最高法官网</option><option value="3">公众号转载</option>
    </select>
@@ -371,7 +392,7 @@ onUnmounted(()=>{stopSync();window.removeEventListener('popstate',popReader);doc
  <article v-for="j in jobs" :key="j.article_id" class="job-card">
  <div class="row job-meta">
   <span class="tag" :class="{blocked:isPaused(j)||j.state==='待处理'}">{{j.state}}</span>
-  <span>{{sourceNames[j.source_id]}} · {{j.label}} #{{j.batch_id}}</span>
+  <span class="tag origin-tag">{{sourceNames[j.source_id]}}</span><small>{{publication(j)}}</small>
   <small v-if="isPaused(j)">{{[j.enabled==='0'?'来源':'',j.paused==='1'?'批次':''].filter(Boolean).join('和')}}已暂停</small>
   <small class="push">{{[j.reason,j.attempts!=='0'?'已尝试 '+j.attempts+' 次':''].filter(Boolean).join(' · ')}}</small>
  </div>

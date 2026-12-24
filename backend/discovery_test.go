@@ -15,8 +15,13 @@ func TestCourtParagraph(t *testing.T) {
 }
 
 func TestDiscovery(t *testing.T) {
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	boundary, reached, boundaryErr := courtList(`<li><a href="/zixun/xiangqing/101.html">边界</a><i class="date">2023-12-24</i></li><li><a href="/zixun/xiangqing/102.html">过期</a><i class="date">2023-12-23</i></li>`, now)
+	if boundaryErr != nil || !reached || len(boundary) != 1 || !strings.HasSuffix(boundary[0], "/101.html") {
+		t.Fatal(boundary, reached, boundaryErr)
+	}
 	links, old, err := courtList(`<li><a href="/zixun/xiangqing/123.html">典型案例</a><i class="date">2026-12-22</i></li><li><a href="/zixun/xiangqing/124.html">旧文</a><i class="date">2024-01-01</i></li>`, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
-	if err != nil || !old || len(links) != 1 || links[0] != "https://www.court.gov.cn/zixun/xiangqing/123.html" {
+	if err != nil || old || len(links) != 2 || links[0] != "https://www.court.gov.cn/zixun/xiangqing/123.html" {
 		t.Fatal(links, old, err)
 	}
 	for _, input := range []string{`<rss><channel><item><link>https://mp.weixin.qq.com/s/test</link></item><item><link>https://example.com/s/other</link></item></channel></rss>`, `<feed><entry><link href="https://mp.weixin.qq.com/s/test"/></entry></feed>`} {

@@ -18,6 +18,7 @@ type Request struct {
 	Filter           Filter
 	ID, Page, CaseID int
 	URLs, Label      string
+	Token            string
 	State            string
 	SourceID         int
 	WithCounts       bool
@@ -27,6 +28,11 @@ func publicAccess() bool { return os.Getenv("LAW_PUBLIC_ACCESS") == "1" }
 
 func dispatch(action string, r Request) any {
 	switch action {
+	case "cleanPreview", "cleanApply":
+		return cleanAccount(r.Label, r.Token, action == "cleanApply")
+	case "checkCourt":
+		exec(db, `UPDATE discovery d JOIN sources s ON s.id=d.source_id SET d.due=NOW() WHERE s.id=2 AND s.enabled AND (d.checked IS NULL OR d.checked<NOW()-INTERVAL 1 MINUTE)`)
+		return true
 	case "overview":
 		return map[string]any{
 			"receiveOnly":  receiveOnly(),
@@ -34,6 +40,7 @@ func dispatch(action string, r Request) any {
 			"counts":       rows(db, "SELECT COUNT(*) articles,(SELECT COUNT(*) FROM cases) cases,(SELECT COUNT(*) FROM provisions) laws FROM articles WHERE status='已入库'")[0],
 			"publicAccess": publicAccess(),
 			"collector":    recentCollector(),
+			"stats":        rows(db, `SELECT COUNT(CASE WHEN a.status='已入库' AND a.fetched>=CURDATE() THEN 1 END) today,COUNT(CASE WHEN j.state='采集中' THEN 1 END) active,COUNT(CASE WHEN j.state='待处理' THEN 1 END) failed FROM articles a LEFT JOIN jobs j ON j.article_id=a.id`)[0],
 			"accounts":     accountOverview(),
 			"sources": rows(db, `SELECT s.id,s.enabled,s.last_ok,s.failure,d.checked,d.due,d.message,d.page_no,
  SUM(j.state='待采集') queued,SUM(j.state='已完成') done,SUM(j.state='人工完成') manual,SUM(j.state='待处理') failed
@@ -102,7 +109,8 @@ func handler(password string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		u, p, ok := r.BasicAuth()
-		if (!publicAccess() || r.URL.Path == "/api/saveReprint") && (!ok || u != "admin" || subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1) {
+		admin := r.URL.Path == "/api/saveReprint" || r.URL.Path == "/api/cleanApply" || r.URL.Path == "/api/checkCourt"
+		if (!publicAccess() || admin) && (!ok || u != "admin" || subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Law Library", charset="UTF-8"`)
 			http.Error(w, "请登录", 401)
 			return
@@ -172,6 +180,17 @@ func main() {
 	cfg.Timeout = 5 * time.Second
 	cfg.ReadTimeout = time.Minute
 	initDB(cfg.FormatDSN())
+	if len(os.Args) >= 2 && os.Args[1] == "-clean-accounts" {
+		require(len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "-apply", "参数错误")
+		for _, name := range wechatAccounts {
+			p := cleanAccount(name, "", false)
+			if len(os.Args) == 3 && len(p.Changes) > 0 {
+				cleanAccount(name, p.Token, true)
+			}
+			log.Printf("%s 检查=%d 跳过=%d 清理=%d", name, p.Checked, p.Skipped, len(p.Changes))
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "-rebuild-reading" {
 		require(len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "-apply", "参数错误")
 		rebuildWechat(len(os.Args) == 3)

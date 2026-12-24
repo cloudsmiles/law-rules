@@ -178,7 +178,7 @@ func extract(a *Article) {
 			lines = append(lines, s)
 		}
 	}
-	lines = trimWechatFooter(lines)
+	lines = trimAccountFooter(a.Author, lines)
 	a.Cleaned = docketHeading.ReplaceAllString(strings.Join(lines, "\n"), "【案号】")
 	if a.Structure != "" {
 		a.Formatted = readingMarkup(a.Structure, a.Cleaned)

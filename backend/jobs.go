@@ -27,8 +27,10 @@ func deleteJob(tx *sql.Tx, id int) {
 
 func jobList(r Request) any {
 	require(r.SourceID >= 0 && r.SourceID <= 3, "采集来源无效")
-	where := jobTables
-	args := []any{r.SourceID, r.SourceID}
+	base := jobTables + " AND (?='' OR a.title LIKE ? ESCAPE '!')"
+	where := base
+	filters := []any{r.SourceID, r.SourceID, r.Label, like(r.Label)}
+	args := filters
 	switch r.State {
 	case "":
 	case "已暂停":
@@ -39,9 +41,9 @@ func jobList(r Request) any {
 	default:
 		panic(problem("任务状态无效"))
 	}
-	const selectJobs = `SELECT j.*,a.source_id,b.label,b.paused,s.enabled,a.url,a.title,a.fetched,
+	const selectJobs = `SELECT j.*,a.source_id,b.label,b.paused,s.enabled,a.url,a.title,a.fetched,a.published,
  (SELECT final_url FROM captures WHERE article_id=a.id ORDER BY id DESC LIMIT 1) final_url`
-	const orderJobs = ` ORDER BY (j.state='待处理' OR (j.state='待采集' AND j.reason='访问验证')) DESC,j.article_id DESC`
+	const orderJobs = ` ORDER BY a.published DESC,j.article_id DESC`
 	page := max(0, r.Page)
 	if !r.WithCounts {
 		return rows(db, selectJobs+where+orderJobs+" LIMIT 21 OFFSET ?", append(args, page*20)...)
@@ -50,7 +52,7 @@ func jobList(r Request) any {
 	counts := map[string]int{}
 	var items []map[string]string
 	transaction(func(tx *sql.Tx) {
-		for _, row := range rows(tx, "SELECT j.state,COUNT(*) n,SUM("+waitingPaused+") paused"+jobTables+" GROUP BY j.state", r.SourceID, r.SourceID) {
+		for _, row := range rows(tx, "SELECT j.state,COUNT(*) n,SUM("+waitingPaused+") paused"+base+" GROUP BY j.state", filters...) {
 			n, e := strconv.Atoi(row["n"])
 			check(e)
 			paused, e := strconv.Atoi(row["paused"])

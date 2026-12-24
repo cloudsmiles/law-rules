@@ -43,7 +43,7 @@ func courtList(raw string, now time.Time) (links []string, older bool, err error
 	if e != nil {
 		return nil, false, e
 	}
-	cutoff := now.AddDate(-1, 0, 0).Format("2006-01-02")
+	cutoff := now.AddDate(-3, 0, 0).Format("2006-01-02")
 	doc.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
 		href := a.AttrOr("href", "")
 		if strings.HasPrefix(href, "/") {
@@ -186,7 +186,7 @@ func scanSource(source int) {
 		delay := 3600
 		if source == 2 {
 			delay = 21600
-			if page < 20 && !older {
+			if page < 100 && !older {
 				page++
 				delay = 180
 			} else {

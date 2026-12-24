@@ -166,6 +166,9 @@ func process(it item, file string, save bool) error {
 	if err != nil {
 		return err
 	}
+	if it.automatic && !withinYear(a.Published[:10], time.Now().In(time.FixedZone("北京时间", 8*3600))) {
+		return fmt.Errorf("转载时间不在近一年内")
+	}
 	var parsed article
 	if err := call("extract", map[string]article{"Article": a}, &parsed); err != nil {
 		return err

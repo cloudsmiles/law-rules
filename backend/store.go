@@ -169,36 +169,42 @@ func laws(d database, q string, id int) []string {
 }
 func detail(id int) Article {
 	var a Article
-	var images string
 	transaction(func(tx *sql.Tx) {
-		check(tx.QueryRow("SELECT id,revision,url,title,author,published,COALESCE(original,''),COALESCE(cleaned,''),COALESCE(kind,''),reviewed,COALESCE(images,'[]') FROM articles WHERE id=?", id).Scan(&a.ID, &a.Revision, &a.URL, &a.Title, &a.Author, &a.Published, &a.Original, &a.Cleaned, &a.Kind, &a.Reviewed, &images))
-		check(json.Unmarshal([]byte(images), &a.Images))
-		for _, row := range rows(tx, "SELECT formatted FROM article_layout WHERE article_id=?", id) {
-			a.Formatted = row["formatted"]
-		}
-		a.Laws = laws(tx, "article_law l ON l.law_id=p.id WHERE article_id=?", id)
-		r, e := tx.Query("SELECT id,revision,title,docket,court,cause,category,decided,facts,focus,reasoning,outcome,holding,attribute,origin,verified,ai FROM cases JOIN article_case ac ON ac.case_id=id LEFT JOIN reading_search rp ON rp.article_id=ac.article_id AND rp.case_id=id WHERE ac.article_id=? ORDER BY rp.seq_no,id", id)
-		check(e)
-		defer r.Close()
-		for r.Next() {
-			var c Case
-			check(r.Scan(&c.ID, &c.Revision, &c.Title, &c.Docket, &c.Court, &c.Cause, &c.Category, &c.Decided, &c.Facts, &c.Focus, &c.Reasoning, &c.Outcome, &c.Holding, &c.Attribute, &c.Origin, &c.Verified, &c.AI))
-			a.Cases = append(a.Cases, c)
-		}
-		check(r.Err())
-		if len(a.Cases) > 0 {
-			grouped := map[int][]string{}
-			for _, row := range rows(tx, `SELECT ac.case_id,CONCAT('《',p.law,'》',p.num) citation FROM article_case ac JOIN case_law cl ON cl.case_id=ac.case_id JOIN provisions p ON p.id=cl.law_id WHERE ac.article_id=? ORDER BY ac.case_id,p.id`, a.ID) {
-				cid, e := strconv.Atoi(row["case_id"])
-				check(e)
-				grouped[cid] = append(grouped[cid], row["citation"])
-			}
-			for i, c := range a.Cases {
-				a.Cases[i].Laws = grouped[c.ID]
-			}
-		}
+		a = detailTx(tx, id)
 	})
 	a.LawNames = readingNames(a)
+	return a
+}
+
+func detailTx(tx *sql.Tx, id int) Article {
+	var a Article
+	var images string
+	check(tx.QueryRow("SELECT id,revision,url,title,author,published,COALESCE(original,''),COALESCE(cleaned,''),COALESCE(kind,''),reviewed,COALESCE(images,'[]') FROM articles WHERE id=?", id).Scan(&a.ID, &a.Revision, &a.URL, &a.Title, &a.Author, &a.Published, &a.Original, &a.Cleaned, &a.Kind, &a.Reviewed, &images))
+	check(json.Unmarshal([]byte(images), &a.Images))
+	for _, row := range rows(tx, "SELECT formatted FROM article_layout WHERE article_id=?", id) {
+		a.Formatted = row["formatted"]
+	}
+	a.Laws = laws(tx, "article_law l ON l.law_id=p.id WHERE article_id=?", id)
+	r, e := tx.Query("SELECT id,revision,title,docket,court,cause,category,decided,facts,focus,reasoning,outcome,holding,attribute,origin,verified,ai FROM cases JOIN article_case ac ON ac.case_id=id LEFT JOIN reading_search rp ON rp.article_id=ac.article_id AND rp.case_id=id WHERE ac.article_id=? ORDER BY rp.seq_no,id", id)
+	check(e)
+	defer r.Close()
+	for r.Next() {
+		var c Case
+		check(r.Scan(&c.ID, &c.Revision, &c.Title, &c.Docket, &c.Court, &c.Cause, &c.Category, &c.Decided, &c.Facts, &c.Focus, &c.Reasoning, &c.Outcome, &c.Holding, &c.Attribute, &c.Origin, &c.Verified, &c.AI))
+		a.Cases = append(a.Cases, c)
+	}
+	check(r.Err())
+	if len(a.Cases) > 0 {
+		grouped := map[int][]string{}
+		for _, row := range rows(tx, `SELECT ac.case_id,CONCAT('《',p.law,'》',p.num) citation FROM article_case ac JOIN case_law cl ON cl.case_id=ac.case_id JOIN provisions p ON p.id=cl.law_id WHERE ac.article_id=? ORDER BY ac.case_id,p.id`, a.ID) {
+			cid, e := strconv.Atoi(row["case_id"])
+			check(e)
+			grouped[cid] = append(grouped[cid], row["citation"])
+		}
+		for i, c := range a.Cases {
+			a.Cases[i].Laws = grouped[c.ID]
+		}
+	}
 	return a
 }
 

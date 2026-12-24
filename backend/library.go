@@ -247,20 +247,17 @@ func queryLibrary(f Filter, q, restriction string, more []any, exact bool) libra
 	if q != "" && !exact {
 		query += " HAVING score>0"
 	}
-	sort := "score DESC,a.id DESC,i.case_id"
-	if f.Sort == "date" {
-		sort = "a.published DESC,score DESC,a.id DESC,i.case_id"
-	}
-	if f.Sort == "recent" || q == "" && f.Sort == "" {
-		sort = "a.fetched DESC,a.id DESC,i.case_id"
+	sort := "a.published DESC,score DESC,FIELD(a.source_id,3,1,2) DESC,a.id DESC,i.case_id"
+	if f.Sort == "relevance" && q != "" {
+		sort = "score DESC,a.published DESC,a.id DESC,i.case_id"
 	}
 	transaction(func(tx *sql.Tx) {
 		var list []map[string]string
 		if q == "" && f.Account == "" && f.Court == "" && f.Cause == "" && f.Since == "" && !f.Pending {
-			// 首页用覆盖索引统计、分页，只读取当前页的正文。选择同组官网版本，账号筛选时保留指定来源。
+			// 同组优先最新发布的版本，同一时间优先官网，账号筛选时保留指定来源。
 			query += ` AND NOT EXISTS(SELECT 1 FROM reading_index other JOIN articles alt ON alt.id=other.article_id
  WHERE other.fingerprint=i.fingerprint AND other.article_id<>i.article_id AND alt.status='已入库' AND
- (FIELD(alt.source_id,3,1,2)>FIELD(a.source_id,3,1,2) OR (alt.source_id=a.source_id AND alt.id<a.id)))`
+ (COALESCE(alt.published,''),FIELD(alt.source_id,3,1,2),alt.id)>(COALESCE(a.published,''),FIELD(a.source_id,3,1,2),a.id))`
 			query = strings.Replace(query, " LEFT JOIN cases c ON c.id=i.case_id ", " ", 1)
 			check(tx.QueryRow("SELECT COUNT(DISTINCT fingerprint) FROM reading_index").Scan(&out.Total))
 			if out.Total == 0 {
@@ -276,11 +273,6 @@ func queryLibrary(f Filter, q, restriction string, more []any, exact bool) libra
 			for _, r := range records {
 				previous := groups[r["fingerprint"]]
 				if previous != nil && previous["article_id"] != r["article_id"] {
-					if f.Sort == "" && previous["score"] == r["score"] && r["source_id"] == "2" && previous["source_id"] != "2" {
-						previous["article_id"] = r["article_id"]
-						previous["case_id"] = r["case_id"]
-						previous["source_id"] = r["source_id"]
-					}
 					continue
 				}
 				groups[r["fingerprint"]] = r

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -120,6 +121,84 @@ func checkRoll(save bool, delay time.Duration) (out report, err error) {
 	return out, nil
 }
 
+func withinYear(day string, now time.Time) bool {
+	const layout = "2006-01-02"
+	_, err := time.Parse(layout, day)
+	return err == nil && day >= now.AddDate(-1, 0, 0).Format(layout) && day <= now.Format(layout)
+}
+
+// 京报网公开检索不一定索引全部转载，保留已核实的历史入口，仍须逐篇检查正文署名。
+func history(save bool) (out report, err error) {
+	now := time.Now().In(time.FixedZone("北京时间", 8*3600))
+	seen := map[string]bool{}
+	var candidates []item
+	add := func(day, title, src string) {
+		if withinYear(day, now) && bjdLink.MatchString(src) && !seen[src] && title != "" {
+			seen[src] = true
+			candidates = append(candidates, item{
+				Title:     title,
+				Source:    src,
+				automatic: true,
+			})
+		}
+	}
+	add("2026-06-29", "最高法发布建设工程施工合同纠纷典型案例", "https://xinwen.bjd.com.cn/content/s6a421c59e4b03fa51a8096e1.html")
+	for page := 1; ; page++ {
+		if page > 10 {
+			return out, fmt.Errorf("历史搜索超过十页，请核对")
+		}
+		raw, e := fetch(fmt.Sprintf("https://s.bjd.com.cn/api/search/get?page=%d&soucre=bjd&keyboard=%s", page, url.QueryEscape(account)), "")
+		if e != nil {
+			return out, e
+		}
+		var res struct {
+			Code int
+			Data struct {
+				Totalnum int
+				Data     []struct {
+					Title, Befrom string
+					Source        string `json:"befrom_url"`
+					Day           string `json:"issue_time"`
+				}
+			}
+		}
+		if json.Unmarshal(raw, &res) != nil || res.Code != 200 || res.Data.Data == nil {
+			return out, fmt.Errorf("历史搜索返回异常")
+		}
+		for _, row := range res.Data.Data {
+			out.Scanned++
+			if strings.TrimSpace(row.Befrom) == account {
+				add(row.Day, strings.TrimSpace(row.Title), row.Source)
+			}
+		}
+		if out.Scanned >= res.Data.Totalnum || len(res.Data.Data) == 0 {
+			break
+		}
+		time.Sleep(3 * time.Second)
+	}
+	out.Matched = len(candidates)
+	for _, it := range candidates {
+		exists, e := existing(it)
+		if e != nil {
+			return out, e
+		}
+		if exists {
+			out.Skipped++
+			continue
+		}
+		time.Sleep(5 * time.Second)
+		if e = process(it, "", save); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			out.Failed++
+			continue
+		}
+		if save {
+			out.Added++
+		}
+	}
+	return out, nil
+}
+
 func reportDiscovery(save bool) int {
 	var out report
 	var err error
@@ -130,6 +209,14 @@ func reportDiscovery(save bool) int {
 	}
 	code := 0
 	out.Message = fmt.Sprintf("检查 %d 条，匹配 %d 篇，新增 %d 篇，跳过 %d 篇", out.Scanned, out.Matched, out.Added, out.Skipped)
+	if err == nil {
+		h, e := history(save)
+		if e != nil {
+			out.Message += "；历史检索未完成：" + e.Error()
+		} else {
+			out.Message += fmt.Sprintf("；近一年候选 %d 篇，新增 %d 篇，已有 %d 篇，未通过 %d 篇", h.Matched, h.Added, h.Skipped, h.Failed)
+		}
+	}
 	if !save {
 		out.Message = "预览 · " + out.Message
 	}

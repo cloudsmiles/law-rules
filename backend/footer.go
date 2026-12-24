@@ -5,6 +5,40 @@ import (
 	"strings"
 )
 
+var footerCredit = regexp.MustCompile(`^(?:来源|记者|通讯员|编辑|责任编辑|联系电话|电子邮箱|新媒体编辑|审核|编校|采写|图片|出品|统筹|文案|特邀专家|策划|摄影|图|文|值班编辑)(?:[：:].{0,45})?$`)
+var creditValue = regexp.MustCompile(`^[\p{Han}0-9a-zA-Z·@.（）()、-]{1,28}$`)
+
+func trimAccountFooter(author string, lines []string) []string {
+	if author == "山东高法" && len(lines) > 4 && strings.Join(lines[len(lines)-4:], "") == "▼更多信息，长按|扫描二维码关注©山东高法" {
+		lines = lines[:len(lines)-4]
+	}
+	switch author {
+	case "广东省高级人民法院", "人民法院报", "最高人民法院", "上海一中法院":
+		credits := 0
+		for i := len(lines) - 1; i > 0 && i >= len(lines)-28; i-- {
+			s := strings.Join(strings.Fields(lines[i]), "")
+			if legalSection.MatchString(s) || strings.ContainsAny(s, "。；！？") {
+				break
+			}
+			if !footerCredit.MatchString(s) {
+				if !creditValue.MatchString(s) {
+					break
+				}
+				continue
+			}
+			credits++
+			if credits >= 2 && (strings.HasPrefix(s, "来源") || author == "上海一中法院" && strings.HasPrefix(s, "文：")) {
+				if i > 1 && lines[i-1] == "点击图片查看全部案例" {
+					i--
+				}
+				lines = lines[:i]
+				break
+			}
+		}
+	}
+	return trimWechatFooter(lines)
+}
+
 var footerMarker = regexp.MustCompile(`^(?:[▲▼△▽👉·-]*(?:精彩推荐|往期推荐|精彩回顾|往期回顾|猜你喜欢|点击文字查看精彩推荐)|[-—·]*(?i:END)[-—·]*|点击[“”「」"]?阅读原文[“”「」"]?(?:领取|查看详情)?|积分兑换礼品|.{1,12}编辑部|(?:责任编辑|编辑|校对|审签|供稿|审核|通讯员|责编|策划|编审|美编)[：:][\p{Han}、·]{2,24}|点赞[、，]?在看[、，]?分享[！!]?)$`)
 var footerStage = regexp.MustCompile(`^[一二三]审[：:][\p{Han}·]{2,4}$`)
 var footerSource = regexp.MustCompile(`^(?:来源|转自|原载)[：:][^。！？；]{1,60}$`)

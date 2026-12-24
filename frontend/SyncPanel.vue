@@ -43,7 +43,7 @@ async function copy(){
  }catch{message.value='请手动复制选中的配对码。'}
 }
 function unlink(){
- if(!confirm('断开本机同步？本机和云端已有记录都会保留。请先保存配对码，否则可能无法重新连接。'))return
+ if(!confirm('停止这台设备的同步？已有记录不会删除。请先保存配对码，以便重新连接。'))return
  disconnect();hide()
 }
 </script>
@@ -54,27 +54,28 @@ function unlink(){
  <dialog class="sync-window" ref="panel" aria-labelledby="sync-title" @close="hide" @click.self="panel.close()">
   <section>
    <div class="row"><h2 id="sync-title"><Cloud/>跨设备同步</h2><button class="push" aria-label="关闭同步" @click="panel.close()"><X/></button></div>
-   <p>同步收藏、最近阅读、阅读进度、笔记和划线。搜索历史只保存在本机。</p>
-   <p class="sync-warning" v-if="insecure">本站使用 HTTP，页面可能在传输中被篡改。请仅在可信网络和私人设备上配对，避免记录敏感信息。</p>
+   <p>换设备也能接着读。收藏、阅读记录、进度、笔记和划线都会同步，搜索记录除外。</p>
+   <p class="sync-warning" v-if="insecure">当前连接不安全。请只在可信网络和自己的设备上配对，不要记录敏感信息。</p>
    <template v-if="!connected">
-    <p>配对后，记录在本机加密再上传。配对码相当于钥匙，任何持有码的人均能读写记录。请勿分享，丢失后无法找回。</p>
-    <button class="primary" :disabled="syncBusy" @click="activate(true)">为这台设备创建配对码</button>
+    <p>第一次用？先创建配对码，再用另一台设备扫码。</p>
+    <button class="primary" :disabled="syncBusy" @click="activate(true)">创建配对码</button>
     <form @submit.prevent="activate(false)">
-     <label>已有配对码<input type="password" v-model="code" placeholder="粘贴另一台设备的配对码" autocomplete="off" maxlength="500"/></label>
-     <small>保留双方的不同条目。同一项有冲突时，首次以已配对端为准，之后取最近修改。</small>
-     <button :disabled="syncBusy||!code.trim()"><Link2/>连接并合并记录</button>
+     <label>另一台设备已开启同步？<input type="password" v-model="code" placeholder="粘贴那台设备的配对码" autocomplete="off" maxlength="500"/></label>
+     <small>记录会自动合并。如有冲突，首次以另一台设备为准，之后以最新修改为准。</small>
+     <button :disabled="syncBusy||!code.trim()"><Link2/>连接并同步</button>
     </form>
+    <small>有配对码就能查看和修改你的记录。请勿分享，丢失无法找回。</small>
    </template>
    <template v-else>
     <div class="row"><strong>{{syncBusy?'同步中…':pending?'等待同步':lastSync?'上次同步 '+lastSync:'已配对'}}</strong><button @click="syncNow" :disabled="syncBusy"><RefreshCw/>立即同步</button></div>
     <div v-if="pair" class="sync-code">
-     <p>请用另一台设备扫码，或在「同步」里粘贴配对码。请勿转发或公开截图。</p>
+     <p>用另一台设备扫码，或在那台设备上打开「同步」并粘贴配对码。不要分享配对码或截图。</p>
      <img v-if="qr" :src="qr" alt="设备配对二维码"/>
      <input readonly ref="field" :value="pair" aria-label="本机配对码" @click="field.select()"/>
      <div class="row"><button @click="copy"><Copy/>复制配对码</button><button @click="hide">隐藏</button></div>
     </div>
     <button v-else @click="reveal">查看配对码与二维码</button>
-    <p><small>同步上限为 1 MB。断开后两端保留已有记录，停止本机后续同步。</small></p>
+    <p><small>最多同步 1 MB。断开不会删除已有记录。</small></p>
     <button class="disconnect" :disabled="syncBusy" @click="unlink">断开本机同步</button>
    </template>
    <p v-if="message||syncError" role="status">{{syncError||message}}</p>

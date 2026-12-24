@@ -104,6 +104,7 @@ func receiveWechat(a Article) string {
 			exec(tx, "INSERT INTO jobs(article_id,batch_id) VALUES(?,?)", a.ID, batch)
 		}
 		save(tx, &a, false)
+		exec(tx, "INSERT INTO cleaning_versions(article_id,revision,version) VALUES(?,1,?)", a.ID, cleanVersion)
 		exec(tx, "INSERT INTO wechat_publications(article_id,account) VALUES(?,?)", a.ID, a.Author)
 		exec(tx, "UPDATE jobs SET state='已完成', reason='Windows 公众号上送' WHERE article_id=?", a.ID)
 		exec(tx, "UPDATE sources SET last_ok=NOW() WHERE id=1")

@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS articles (
  status VARCHAR(30) DEFAULT '待采集', reviewed BOOLEAN DEFAULT FALSE, revision INT DEFAULT 0,
  INDEX(source_id,published), INDEX(published), INDEX(digest), FULLTEXT(title,cleaned) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS cleaning_versions (
+ article_id BIGINT PRIMARY KEY, revision INT NOT NULL, version INT NOT NULL,
+ FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS captures (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, article_id BIGINT REFERENCES articles(id), final_url TEXT, html MEDIUMBLOB,
  parser VARCHAR(30), fetched DATETIME DEFAULT CURRENT_TIMESTAMP, result TEXT, INDEX(article_id)
