@@ -7,7 +7,7 @@ import re
 from native import _url
 
 
-_ACCOUNT = "最高人民法院"
+from accounts import ACCOUNTS
 _BLOCKS = {"p", "br", "div", "section", "li", "blockquote", "h1", "h2", "h3", "tr"}
 _BLOCKS.update({'h4','h5','h6'})
 _RICH = {'strong','b','blockquote','ul','ol','li','table','tr','td','th',*(f'h{i}' for i in range(1,7))}
@@ -31,8 +31,10 @@ class _Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
-        parent, hidden = self.stack[-1][1:] if self.stack else ("", False)
-        hidden = hidden or tag in {"script", "noscript", "style", "template"}
+        parent, hidden = self.stack[-1][1:3] if self.stack else ("", False)
+        style = dict(part.split(":",1) for part in re.sub(r"\s+|!important","",(attr.get("style") or "").lower()).split(";") if ":" in part)
+        hidden = (hidden or tag in {"script", "noscript", "style", "template"} or
+                  "hidden" in attr or style.get("display")=="none")
         if tag == "meta" and not hidden and not parent:
             key = (attr.get("property") or attr.get("name") or "").lower()
             self.meta[key] = (attr.get("content") or "").strip()
@@ -43,36 +45,56 @@ class _Page(HTMLParser):
         if not hidden and not parent and name in self.fields:
             field = name
             self.count[field] = self.count.get(field, 0) + 1
-        if not hidden and field == "js_content" and tag in _BLOCKS:
+        # 只转换能确认的结构，不携带原网页的样式、事件、链接或脚本。
+        markup = tag if tag in _BLOCKS | _RICH else ""
+        if attr.get("role")=="heading" and tag not in _VOID:
+            level=attr.get("aria-level") or "2"
+            markup="h"+(level if re.fullmatch("[1-6]",level) else "2")
+        inherited = self.stack[-1][4] if self.stack else False
+        strong = not inherited and (tag in {"b","strong"} or
+                     style.get("font-weight") in {"bold","bolder","600","700","800","900"})
+        if inherited and markup in {"b","strong"}:
+            markup=""
+        emphasis = strong and tag not in _VOID and markup not in {"b","strong"}
+        if not hidden and field == "js_content" and markup in _BLOCKS:
             self.fields[field].append("\n")
-        if not hidden and field == 'js_content' and tag in _BLOCKS | _RICH:
-            self.structure.append(f'<{tag}>')
-            self.rich |= tag in _RICH
+        if not hidden and field == 'js_content':
+            if markup:
+                self.structure.append(f'<{markup}>')
+            if emphasis:
+                self.structure.append('<strong>')
+            self.rich |= markup in _RICH or emphasis
         if tag not in _VOID:
             if len(self.stack) >= 512:
                 raise RuntimeError("微信页面嵌套异常")
-            self.stack.append((tag, field, hidden))
+            self.stack.append((tag, field, hidden, markup, inherited or strong, emphasis))
 
     def handle_endtag(self, tag):
         if tag in _VOID:
             return
         for i in range(len(self.stack)-1, -1, -1):
             if self.stack[i][0] == tag:
-                _, field, hidden = self.stack[i]
-                if not hidden and field == 'js_content' and tag in _BLOCKS | _RICH:
-                    self.structure.append(f'</{tag}>')
-                if not hidden and field == "js_content" and tag in _BLOCKS:
-                    self.fields[field].append("\n")
+                for _,field,hidden,markup,_,emphasis in reversed(self.stack[i:]):
+                    if not hidden and field == "js_content":
+                        if emphasis:
+                            self.structure.append('</strong>')
+                        if markup:
+                            self.structure.append(f'</{markup}>')
+                        if markup in _BLOCKS:
+                            self.fields[field].append("\n")
                 del self.stack[i:]
                 break
 
     def handle_data(self, data):
         if not self.stack:
             return
-        tag, field, hidden = self.stack[-1]
+        tag, field, hidden = self.stack[-1][:3]
         if tag == "script" and not field:
             self.scripts.append(data)
         elif not hidden and field:
+            # HTML 源码在行内标签之间的缩进不是段落。保留 <br> 与段落标签给出的换行。
+            if field == "js_content" and ("\n" in data or "\r" in data) and not data.strip():
+                return
             self.fields[field].append(data)
             if field == 'js_content':
                 self.structure.append(escape(data, quote=False))
@@ -123,8 +145,8 @@ def parse_page(raw: bytes, url: str) -> dict:
         names = set(re.findall(r'''(?:^|[;\n])\s*(?:(?:var|let|const)\s+)?nickname\s*=\s*["']([^'"\r\n]*)["']''', script))
         if page.text("js_name"):
             names.add(page.text("js_name"))
-        if page.count.get("js_name", 0) > 1 or names != {_ACCOUNT}:
-            raise RuntimeError("公众号署名缺失或与最高人民法院不符")
+        if page.count.get("js_name", 0) > 1 or len(names) != 1 or not names.issubset(ACCOUNTS):
+            raise RuntimeError("公众号署名缺失或不在已登记名单中")
         title = page.text("activity-name") or page.meta.get("og:title", "")
         if not title:
             match = re.search(r'''\bmsg_title\s*=\s*["']([^'"\r\n]+)["']''', script)
@@ -135,7 +157,7 @@ def parse_page(raw: bytes, url: str) -> dict:
             raise RuntimeError("微信要求访问验证，已暂停")
         original = "\n".join(line.strip() for line in text.splitlines() if line.strip())
         extra = {'Structure': ''.join(page.structure)} if page.rich else {}
-        return {**extra, "Account": _ACCOUNT, "URL": source, "Title": title,
+        return {**extra, "Account": next(iter(names)), "URL": source, "Title": title,
                 "Published": _published(page, script), "Original": original}
     except RuntimeError:
         raise

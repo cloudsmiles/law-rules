@@ -21,8 +21,16 @@ class Node:
         self.iface_invoke = SimpleNamespace(Invoke=invoke)
         self.iface_text = SimpleNamespace(DocumentRange=SimpleNamespace(GetText=lambda n: text[:n]))
 
-    def children(self):
-        return self._children
+    def children(self, control_type=None):
+        return [n for n in self._children if not control_type or n.element_info.control_type == control_type]
+
+    def descendants(self, control_type=None):
+        result = []
+        for child in self._children:
+            if not control_type or child.element_info.control_type == control_type:
+                result.append(child)
+            result.extend(child.descendants(control_type))
+        return result
 
     def is_visible(self):
         return not self.hidden
@@ -35,6 +43,9 @@ class Node:
 
 
 class Sim:
+    def is_web(self, ref):
+        return False
+
     def __init__(self):
         self.title, self.account, self.body = HISTORY, ACCOUNT, TEXT
         self.menu, self.dupe, self.no_doc = False, False, False
@@ -91,6 +102,42 @@ class Sim:
 
 
 class NativeTest(unittest.TestCase):
+    def test_registered_install(self):
+        with patch.object(native, "_registered_dirs", return_value=[r"D:\Weixin"]):
+            app = SimpleNamespace(name=lambda:"Weixin.exe", pid=21, exe=lambda:r"D:\Weixin\Weixin.exe")
+            self.assertEqual(native._trusted(app), 21)
+            for bad in (r"D:\WeixinFake\Weixin.exe", r"D:\Weixin\download\Weixin.exe"):
+                app.exe = lambda: bad
+                with self.assertRaises(RuntimeError):
+                    native._trusted(app)
+
+    def test_current(self):
+        def item(key, label):
+            n = Node("Text", label)
+            n.element_info.automation_id = key
+            return n
+        doc = item("RootWebArea",TITLE)
+        doc.is_visible = lambda: True
+        doc.iface_value = SimpleNamespace(CurrentValue=ARTICLE+"?pass_ticket=private")
+        name = item("js_name",ACCOUNT)
+        article, body = item("js_article",""),item("js_content","")
+        article.children = lambda **kw:[item("","2026年12月22日 15:00")]
+        body.descendants = lambda **kw:[item("",TEXT),item("","第二段")]
+        doc.descendants = lambda:[article, item("activity-name",TITLE), name,body]
+        self.sim.title = "微信"
+        self.sim.psutil = SimpleNamespace(Process=lambda pid:SimpleNamespace(name=lambda:"WeChatAppEx.exe"))
+        self.sim.root = lambda hwnd: SimpleNamespace(descendants=lambda **kw:[doc])
+        self.assertEqual(self.c.current(), dict(Account=ACCOUNT, Title=TITLE, URL=ARTICLE,
+                          Original=TEXT+"\n第二段", Published="2026-12-22 15:00:00"))
+        name.element_info.name = "其他公众号"
+        with self.assertRaises(RuntimeError):
+            self.c.current()
+        name.element_info.name = ACCOUNT
+        self.sim.psutil.Process = lambda pid:SimpleNamespace(name=lambda:"Weixin.exe")
+        with self.assertRaises(RuntimeError):
+            self.c.current()
+        self.assertFalse(self.sim.actions)
+
     def test_trusted_webview(self):
         def process(name, location, parent=None):
             return SimpleNamespace(name=lambda: name, exe=lambda: location,
