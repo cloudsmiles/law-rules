@@ -80,7 +80,15 @@ export function linkCitations(blocks, laws) {
       return stops.slice(1).map((end,i)=>({text:b.text.slice(stops[i],end),cell:!!b.cells,
         bold:b.bold.some(([l,r])=>l<=stops[i]&&stops[i]<r)}))
     })
-    return {...b,parts:styled}
+    if(!b.cells)return {...b,parts:styled}
+    const columns=b.cells.map(()=>[])
+    let column=0, remaining=b.cells[0].length
+    for(const part of styled){
+      while(!remaining && column+1<columns.length) remaining=b.cells[++column].length
+      columns[column].push(part)
+      remaining-=part.text.length
+    }
+    return {...b,parts:styled,groups:columns}
   })
   return {lines,hits,groups,labels:[...new Set([...hits.keys(),...laws])]}
 }

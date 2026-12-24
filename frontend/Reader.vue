@@ -376,10 +376,12 @@ onUnmounted(() => {
             <div><div class="docket-court"><TextHit :text="b.court" :query="activeWord"/></div><span class="docket-number"><TextHit :text="b.number" :query="activeWord"/></span></div>
           </div>
           <component v-else :is="b.type==='section'?'h2':b.type==='case'?'h3':/^h[1-6]$|^blockquote$/.test(b.type)?b.type:'p'" :class="{'reading-item':b.type==='li','reading-row':b.cells}" :data-marker="b.marker">
-            <template v-for="(part,j) in b.parts" :key="j">
+            <span v-for="(group,k) in b.groups || [b.parts]" :key="k" :class="{'reading-cell':b.cells}">
+            <template v-for="(part,j) in group" :key="j">
               <button v-if="part.label" class="law-link" :id="part.anchor" :aria-label="part.label" :title="part.label" @click="showLaw(part.label)"><mark v-if="matchesRef(part.label)">{{part.text}}</mark><TextHit v-else :text="part.text" :query="activeWord"/></button>
-              <component v-else :is="part.bold?'strong':'span'" :class="{'reading-cell':part.cell}"><LinkedText :text="part.text" :query="activeWord"/></component>
+              <component v-else :is="part.bold?'strong':'span'"><LinkedText :text="part.text" :query="activeWord"/></component>
             </template>
+            </span>
           </component>
           </template>
         </div>

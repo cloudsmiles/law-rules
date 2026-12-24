@@ -115,7 +115,7 @@ function layoutOf(line, markup) {
   const cells = row ? body.slice(1,-1).replaceAll('**','').split('|') : null
   const bold = []
   let offset = 0
-  const plain = body.replace(/\*\*([^*]+)\*\*/g, (_,content,i)=>{
+  const plain = (row?body.replaceAll('|',''):body).replace(/\*\*([^*]+)\*\*/g, (_,content,i)=>{
     bold.push([i-offset,i-offset+content.length]); offset+=4
     return content
   })

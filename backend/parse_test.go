@@ -2,6 +2,16 @@ package main
 
 import "testing"
 
+func TestKeepEditorialSentence(t *testing.T) {
+	a := Article{
+		Original: "裁判结果\n被告应向原告返还编辑部",
+	}
+	extract(&a)
+	if a.Cleaned != a.Original {
+		t.Fatal(a.Cleaned)
+	}
+}
+
 func TestRecommendationInsideCase(t *testing.T) {
 	a := Article{
 		Original: "被告发布以下推广信息\n精彩推荐\n▲点击文字查看精彩推荐\n二审：维持原判。",

@@ -29,7 +29,20 @@ func trimWechatFooter(lines []string) []string {
 		next := compact(lines[i+1])
 		if !strings.HasSuffix(next, "编辑部") && !footerStage.MatchString(next) &&
 			!footerMarker.MatchString(next) && !footerSource.MatchString(next) &&
-			!strings.Contains(next, "阅读原文") {
+			!strings.HasPrefix(next, "本文转自") {
+			continue
+		}
+		if !footerMarker.MatchString(compact(lines[len(lines)-1])) {
+			continue
+		}
+		safe := true
+		for _, line := range lines[i+1:] {
+			if strings.ContainsAny(line, "。！？；") || legalSection.MatchString(compact(line)) {
+				safe = false
+				break
+			}
+		}
+		if !safe {
 			continue
 		}
 		if s == "▲点击文字查看精彩推荐" && compact(lines[i-1]) == "精彩推荐" && i > 1 {
@@ -41,6 +54,9 @@ func trimWechatFooter(lines []string) []string {
 	}
 	for end > 1 {
 		s := compact(lines[end-1])
+		if strings.HasSuffix(s, "编辑部") {
+			break
+		}
 		switch {
 		case footerMarker.MatchString(s), deskCredit.MatchString(s), footerSource.MatchString(s) && end < len(lines):
 			end--

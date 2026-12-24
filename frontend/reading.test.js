@@ -1,4 +1,13 @@
 import test from 'node:test'
+import {linkCitations} from './statutes.js'
+test('表格加粗及引用不改变列数',()=>{
+  const law='《民法典》第一条'
+  const row=formatLines(['甲乙'+law],false,'|**甲**|乙'+law+'|')
+  const [b]=linkCitations(row,[law]).lines
+  assert.deepEqual(b.bold,[[0,1]])
+  assert.equal(b.groups.length,2)
+  assert.equal(b.groups[1][1].label,law)
+})
 test('阅读结构只能修饰原文，不能添加脚本或替换内容',()=>{
   const blocks=formatLines(['专题','审理','重点内容','基本案情','法院认为'],false,'# 专题\n## 审理\n**重点**内容\n<script>恶意</script>')
   assert.deepEqual(blocks.map(b=>b.type),['h1','h2','text','section','section'])
