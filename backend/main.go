@@ -172,6 +172,11 @@ func main() {
 	cfg.Timeout = 5 * time.Second
 	cfg.ReadTimeout = time.Minute
 	initDB(cfg.FormatDSN())
+	if len(os.Args) >= 2 && os.Args[1] == "-rebuild-reading" {
+		require(len(os.Args) == 2 || len(os.Args) == 3 && os.Args[2] == "-apply", "参数错误")
+		rebuildWechat(len(os.Args) == 3)
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "-repair-library" {
 		repairCompilations()
 		indexMissing()

@@ -49,8 +49,17 @@ if [[ $# -ge 2 ]];then
 CREATE USER 'law'@'localhost' IDENTIFIED BY '$MYSQL_PASSWORD';
 GRANT ALL ON law.* TO 'law'@'localhost';
 SQL
-  runuser -u lawdb -- "$api" -repair-library
-  if [[ $# -ge 3 ]]; then runuser -u lawdb -- "$api" -import-statutes "$3" >/dev/null; fi
+  if [[ ${3:-} == --reading ]]; then
+    sql law -e 'CREATE TABLE before_reading AS SELECT id,revision,original,cleaned FROM articles'
+    runuser -u lawdb -- "$api" -rebuild-reading
+    runuser -u lawdb -- "$api" -rebuild-reading -apply
+    runuser -u lawdb -- "$api" -rebuild-reading
+    test "$(sql law -e 'SELECT COUNT(*) FROM articles a JOIN before_reading b ON a.id=b.id WHERE NOT(a.original <=> b.original) OR (b.revision>1 AND NOT(a.cleaned <=> b.cleaned))')" = 0
+    sql law -e "SELECT author,COUNT(*),MAX(CHAR_LENGTH(b.cleaned)-CHAR_LENGTH(a.cleaned)) FROM articles a JOIN before_reading b USING(id) WHERE a.cleaned<>b.cleaned GROUP BY author; SELECT COUNT(*) FROM reading_search WHERE content LIKE '%精彩推荐%'; SELECT RIGHT(a.cleaned,48) FROM articles a JOIN before_reading b USING(id) WHERE a.cleaned<>b.cleaned ORDER BY LENGTH(b.cleaned)-LENGTH(a.cleaned) DESC LIMIT 4;"
+  else
+    runuser -u lawdb -- "$api" -repair-library
+    if [[ $# -ge 3 ]]; then runuser -u lawdb -- "$api" -import-statutes "$3" >/dev/null; fi
+  fi
   runuser -u lawdb -- "$api" -check-library
   counts
 fi
