@@ -1,3 +1,5 @@
+import { wechatRows } from './wechatReading.js'
+
 const numeral = '[一二三四五六七八九十百零〇0-9]+'
 const marker = new RegExp('^((?:典型案例|指导案例|案例编号|改革案例第|案事例|案例)\\s*'+numeral+'号?)(?:[\\s：:、.·]+(.*)|$)')
 const extendedCase = /^(?:【案例[一二三四五六七八九十百零0-9]+】|案例[一二三四五六七八九十百零0-9]+（入库编号[：:][^）]+）)/
@@ -124,23 +126,36 @@ function layoutOf(line, markup) {
   return {type,text:line,bold,cells,marker:prefix==='-'?'•':prefix}
 }
 
-export function formatLines(lines, raw = false, formatted = '', fullText = '') {
+export function formatLines(lines, raw = false, formatted = '', fullText = '', wechat = false) {
   const layout = linesOf(formatted)
   const entire = linesOf(fullText).join('\n')
   const start = ('\n'+entire+'\n').indexOf('\n'+lines.join('\n')+'\n')
   let position = start>0 ? entire.slice(0,start).split('\n').length-1 : 0
   const blocks = []
-  const normalized = lines.join('\n').replace(/^【\s*案\s*号\s*】[：:]?[ \t　]*$/gm, '【案号】')
+  if (raw && wechat) return lines.filter(Boolean).map(text=>({type:'text',text}))
+  const normalized = wechat ? lines.join('\n') : lines.join('\n').replace(/^【\s*案\s*号\s*】[：:]?[ \t　]*$/gm, '【案号】')
+  const rows=normalized.split('\n').filter(Boolean).map(text=>({text,styled:layoutOf(text,layout[position++])}))
+  // 历史重建版只给固定栏目补了 ##，并没有恢复正文段落。真实富文本保留自己的边界。
+  const restored=wechat && rows.some(r=>r.styled) &&
+    rows.every(r=>!r.styled || (r.styled.type==='h2' && /^(?:基本案情|案情简介|案件详情|争议焦点|法院认为|裁判理由|裁判结果|裁判要旨|典型意义|法官说法|法条链接|相关法条|案情回顾|法官释法|案情介绍|审理情况|法律依据)[：:]?$/.test(r.text)))
+  const reflow=wechat && (!layout.length || restored)
   let inDockets = false
-  for (const line of normalized.split('\n')) {
+  for (const {text:line,styled,kind} of reflow ? wechatRows(rows,isCase) : rows) {
     if (!line) continue
     if (raw) {
       blocks.push({type:'text', text:line})
       continue
     }
-    const styled=layoutOf(line,layout[position++])
+    if (kind) {
+      inDockets=line==='【案号】'
+      blocks.push({type:kind,text:line})
+      continue
+    }
     if (styled && (styled.type!=='text' || !heading.test(line))) {
-      blocks.push(styled)
+      inDockets=line==='【案号】'
+      const emphasized=wechat && styled.type==='text' && styled.bold.length===1 &&
+        styled.bold[0][0]===0 && styled.bold[0][1]===line.length && line.length<=36 && !/[。；]$/.test(line)
+      blocks.push(emphasized ? {...styled,type:'section'} : styled)
       continue
     }
     if (inDockets || !blocks.length || blocks.at(-1)?.type==='docket') {
@@ -153,12 +168,16 @@ export function formatLines(lines, raw = false, formatted = '', fullText = '') {
     inDockets = line === '【案号】'
     if (heading.test(line) || /^(法院认为|法条链接|案情回顾|裁判分析|法官释法|案情介绍|案件详情|普法课堂)[：:]?$/.test(line) || (/^[一二三四五六七八九十]+、/.test(line) && line.length < 28 && !/[。；]/.test(line))) {
       blocks.push({type: 'section', text: line})
-    } else if (isCase(line) && line.length < 150) {
+    } else if (!reflow && isCase(line) && line.length < 150) {
       blocks.push({type: 'case', text: line})
     } else {
-      const inline = line.match(/^(基本案情|争议焦点|裁判理由|裁判结果|裁判要旨|典型意义)[：:]\s*(.+)$/)
+      const inline = wechat ? line.match(/^((?:【(?:基本案情|案情介绍|案情简介|争议焦点|裁判理由|裁判结果|裁判要旨|典型意义|法官说法|法条链接)】[：:]?|(?:基本案情|争议焦点|裁判理由|裁判结果|裁判要旨|典型意义)[：:]))\s*(.+)$/)
+        : line.match(/^(基本案情|争议焦点|裁判理由|裁判结果|裁判要旨|典型意义)[：:]\s*(.+)$/)
       if (inline) blocks.push({type: 'section', text: inline[1]})
-      for (const text of paragraphsOf(inline?.[2] || line)) blocks.push({type:'text', text})
+      for (const text of paragraphsOf(inline?.[2] || line)) {
+        const lead=wechat && text.match(/^(?:第[零〇一二三四五六七八九十百千万\d]+条(?:之[零〇一二三四五六七八九十百千万\d]+)?|[问答QA][：:]|[一二三四五六七八九十]+是)(?=.)/)
+        blocks.push(lead ? {type:'text',text,bold:[[0,lead[0].length]]} : {type:'text',text})
+      }
     }
   }
   return blocks

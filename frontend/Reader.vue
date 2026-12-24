@@ -7,6 +7,7 @@ import TextHit from './Highlight.vue'
 import {citationMatcher} from './find.js'
 import { ChevronUp, ChevronDown, Search, Bookmark, NotebookPen, Link2, Highlighter, ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, BookOpen, List, PencilLine, X, Minus, Plus, FileText } from 'lucide-vue-next'
 import { caseMetadata, caseSections, caseTitle, formatLines, linesOf, webLinks } from './reading.js'
+import { markElement, useWechatLayout } from './wechatReading.js'
 import LinkedText from './LinkedText.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
 import { linkCitations, splitLaw, sameContent, resolveName } from './statutes.js'
@@ -42,15 +43,16 @@ const textFields = { Facts:'基本案情', Focus:'争议焦点', Reasoning:'裁�
 const paragraphs = computed(() => Object.entries(textFields).filter(([k]) => selected.value?.[k]))
 const laws = computed(() => (selected.value || props.article).Laws || [])
 const standalone = computed(() => selected.value && !caseLines.value && paragraphs.value.length > 0)
+const wechat = computed(()=>useWechatLayout(props.article))
 const blocks = computed(() => {
   if (standalone.value) return paragraphs.value.flatMap(([key,label]) => [
-    {type:'section', text:label}, ...formatLines(linesOf(selected.value[key]))
+    {type:'section', text:label}, ...formatLines(linesOf(selected.value[key]),false,'','',wechat.value)
   ])
   const a = props.article
-  return formatLines(caseLines.value || linesOf(original.value ? a.Original : a.Cleaned || a.Original), original.value, a.Formatted, a.Cleaned)
+  return formatLines(caseLines.value || linesOf(original.value ? a.Original : a.Cleaned || a.Original), original.value, a.Formatted, a.Cleaned, wechat.value)
 })
 const references=computed(()=>linkCitations(blocks.value,laws.value))
-const showVersions=computed(()=>props.article.Original && !sameContent(props.article.Original,props.article.Cleaned))
+const showVersions=computed(()=>props.article.Original && (wechat.value || !sameContent(props.article.Original,props.article.Cleaned)))
 const isReprintURL=computed(()=>props.article.URL?.startsWith('https://xinwen.bjd.com.cn/'))
 const reprint=computed(()=>props.article.Author?.includes('转载') && (selected.value ? [selected.value] : cases.value).map(c=>webLinks(c.Origin||'').find(p=>p.href)?.href).find(Boolean))
 const metadata=computed(()=>caseMetadata(selected.value,props.article,blocks.value,isReprintURL.value ? null : reprint.value))
@@ -149,7 +151,7 @@ function selection(){
  if(items.length)picked.value=items
 }
 function position(mark){
- const el=blocksInView()[mark.i]
+ const el=markElement(blocksInView(),mark,wechat.value)
  if(!el)return
  const start=el.textContent.startsWith(mark.quote,mark.start)?mark.start:el.textContent.indexOf(mark.quote)
  if(start<0)return
@@ -184,10 +186,11 @@ function addMark(){
 function removeMark(i){marks.value.splice(i,1);persistNotes();paint()}
 async function locateMark(m){
  if(original.value){original.value=false;await nextTick();paint()}
- if(!position(m)){message('正文已修改，保留了原摘录');return}
+ const range=position(m)
+ if(!range){message('正文已修改，保留了原摘录');return}
  memoOpen.value=false
  await nextTick()
- blocksInView()[m.i].scrollIntoView({block:'center'})
+ range.startContainer.parentElement.scrollIntoView({block:'center'})
 }
 function storePosition(){
  clearTimeout(saveTimer)
@@ -365,17 +368,17 @@ onUnmounted(() => {
             <button :aria-pressed="!original" @click="choose()">阅读版</button>
             <button :aria-pressed="original" @click="choose(0,true)">核对入库原文</button>
           </div>
-          <div class="extraction">{{original?'首次入库时保存的正文，保留当时的推广语和文字，供核对。':'阅读版会清理部分推广语、调整排版，也可能包含人工修订。'}}</div>
+          <div v-if="original || !wechat" class="extraction">{{original?'首次入库时保存的正文，保留当时的断行和文字，供核对。':'阅读版会清理部分推广语、调整排版，也可能包含人工修订。'}}</div>
         </template>
         <div v-if="standalone" class="extraction">以下为案例整理内容，可在文章全文中核对。</div>
         <div v-else-if="selected && !caseLines" class="extraction">未能单独定位本案，以下显示文章全文。</div>
-        <div class="prose">
+        <div class="prose" :class="{'wechat-prose':wechat && !original,'source-prose':wechat && original}">
           <template v-for="(b,i) in references.lines" :key="i">
           <div v-if="b.type==='docket'" class="docket-row">
             <span class="docket-stage">{{b.stage}}</span>
             <div><div class="docket-court"><TextHit :text="b.court" :query="activeWord"/></div><span class="docket-number"><TextHit :text="b.number" :query="activeWord"/></span></div>
           </div>
-          <component v-else :is="b.type==='section'?'h2':b.type==='case'?'h3':/^h[1-6]$|^blockquote$/.test(b.type)?b.type:'p'" :class="{'reading-item':b.type==='li','reading-row':b.cells}" :data-marker="b.marker">
+          <component v-else :is="b.type==='section'?'h2':b.type==='case'?'h3':/^h[1-6]$|^blockquote$/.test(b.type)?b.type:'p'" :class="{'reading-item':b.type==='li','reading-row':b.cells,'reading-case':b.type==='case'}" :data-marker="b.marker">
             <span v-for="(group,k) in b.groups || [b.parts]" :key="k" :class="{'reading-cell':b.cells}">
             <template v-for="(part,j) in group" :key="j">
               <button v-if="part.label" class="law-link" :id="part.anchor" :aria-label="part.label" :title="part.label" @click="showLaw(part.label)"><mark v-if="matchesRef(part.label)">{{part.text}}</mark><TextHit v-else :text="part.text" :query="activeWord"/></button>

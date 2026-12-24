@@ -132,3 +132,21 @@ html:has(.reader),html:has(.shade){overflow:hidden}
 .reading-item::before{content:attr(data-marker);position:absolute;left:.4em;color:var(--accent-ink)}
 .prose p.reading-row{display:flex;margin:0;text-align:left}
 .reading-row>*{flex:1;min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);padding:.4em}
+.wechat-prose{line-height:1.9;margin-top:1.35em}
+.wechat-prose p{margin-bottom:.95em;letter-spacing:.015em}
+.wechat-prose :is(h1,h2,h3,h4,h5,h6){text-wrap:pretty;line-break:strict}
+.wechat-prose h2{font-size:1.12em;margin:1.65em 0 .55em;line-height:1.55}
+.wechat-prose h3:not(.reading-case){font-size:1.05em;border:0;padding:0;margin:1.3em 0 .45em}
+.wechat-prose .reading-case{font-size:1.22em;line-height:1.55;margin-bottom:.55em;text-wrap:balance}
+.wechat-prose .reading-case + h4{font-size:.96em;color:var(--secondary);font-weight:500;line-height:1.65;margin:0 0 1.1em}
+.wechat-prose :is(.reading-case,h4) + h2{margin-top:1.05em}
+.wechat-prose strong{font-weight:700;color:var(--heading)}
+.wechat-prose blockquote{margin:1.15em 0;padding:.7em 1em;background:var(--soft);color:var(--secondary);font-size:.96em}
+.wechat-prose > :first-child{margin-top:0;border:0;padding-top:0}
+.source-prose p{margin:0;white-space:pre-wrap;text-align:start;line-height:1.75}
+@media(max-width:680px){
+  .wechat-prose{line-height:1.84;margin-top:1.2em}
+  .wechat-prose .reading-case{font-size:1.16em}
+  .wechat-prose h2{font-size:1.08em}
+  .wechat-prose p{letter-spacing:.01em}
+}
