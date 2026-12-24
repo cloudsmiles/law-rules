@@ -23,6 +23,15 @@ func trimWechatFooter(lines []string) []string {
 		if !strings.HasSuffix(s, "▲点击文字查看精彩推荐") {
 			continue
 		}
+		if i+1 >= len(lines) {
+			continue
+		}
+		next := compact(lines[i+1])
+		if !strings.HasSuffix(next, "编辑部") && !footerStage.MatchString(next) &&
+			!footerMarker.MatchString(next) && !footerSource.MatchString(next) &&
+			!strings.Contains(next, "阅读原文") {
+			continue
+		}
 		if s == "▲点击文字查看精彩推荐" && compact(lines[i-1]) == "精彩推荐" && i > 1 {
 			end = i - 1
 		} else if strings.HasPrefix(s, "图片精彩推荐") || strings.HasPrefix(s, "精彩推荐") {

@@ -2,6 +2,16 @@ package main
 
 import "testing"
 
+func TestRecommendationInsideCase(t *testing.T) {
+	a := Article{
+		Original: "被告发布以下推广信息\n精彩推荐\n▲点击文字查看精彩推荐\n二审：维持原判。",
+	}
+	extract(&a)
+	if a.Cleaned != a.Original {
+		t.Fatal(a.Cleaned)
+	}
+}
+
 func TestReadingMarkup(t *testing.T) {
 	a, reason := parse(`<a id="js_name">最高人民法院</a><h1 id="activity-name">案例</h1><div id="js_content"><h1>专题</h1><h2><span>审理</span></h2><p><strong>重点</strong>内容</p><blockquote><p>引文</p></blockquote><ol><li>第一项</li></ol><table><tr><td>甲</td><td>乙</td></tr></table><p>精彩推荐</p></div>`, "")
 	if reason != "" || a.Formatted != "# 专题\n## 审理\n**重点**内容\n> 引文\n1. 第一项\n|甲|乙|" || a.Cleaned != "专题\n审理\n重点内容\n引文\n第一项\n甲乙" {
